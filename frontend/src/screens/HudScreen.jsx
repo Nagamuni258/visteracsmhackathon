@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { sensorEngine } from '../services/sensorEngine';
+import { sensorEngine, sameDirection, bearingDegrees, headingDiff } from '../services/sensorEngine';
 import { api } from '../api';
+import { tripRecorder } from '../services/tripRecorder';
 
 // Helper to compute exact distance in meters using Haversine formula
 function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
@@ -24,30 +25,81 @@ function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
   return Math.round(R * c);
 }
 
-export default function HudScreen({ onNavigateMap }) {
+const fmtDuration = (sec) => {
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}`;
+};
+const fmtDistance = (m) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m} m`);
+const compass = (deg) => (deg == null ? '—' : `${['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8]} ${Math.round(deg)}°`);
+
+// Recorded route (north up) with nearby hazards plotted in the same frame
+function RouteSketch({ points, hazards }) {
+  const view = useMemo(() => {
+    if (!points || points.length < 2) return null;
+    const all = [...points, ...(hazards || []).map(h => ({ lat: h.latitude, lng: h.longitude }))];
+    const lats = all.map(p => p.lat), lngs = all.map(p => p.lng);
+    const minLat = Math.min(...lats), maxLat = Math.max(...lats);
+    const minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
+    const kx = Math.cos((((minLat + maxLat) / 2) * Math.PI) / 180);
+    const w = Math.max((maxLng - minLng) * kx, 1e-6), h = Math.max(maxLat - minLat, 1e-6);
+    const sc = Math.min(280 / w, 100 / h), ox = (300 - w * sc) / 2, oy = (120 - h * sc) / 2;
+    const pt = (lat, lng) => [ox + (lng - minLng) * kx * sc, 120 - (oy + (lat - minLat) * sc)];
+    const xy = points.map(p => pt(p.lat, p.lng));
+    return {
+      d: xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' '),
+      start: xy[0], end: xy[xy.length - 1],
+      hz: (hazards || []).map(hz => pt(hz.latitude, hz.longitude))
+    };
+  }, [points, hazards]);
+  return (
+    <svg viewBox="0 0 300 120" className="w-full h-24 rounded-xl bg-white/60 border border-slate-100" role="img" aria-label="Recorded route">
+      {view ? (
+        <>
+          {view.hz.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="4" fill="#F59E0B" />)}
+          <path d={view.d} fill="none" stroke="#3B82F6" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx={view.start[0]} cy={view.start[1]} r="4" fill="#10B981" />
+          <circle cx={view.end[0]} cy={view.end[1]} r="6" fill="#EF4444" stroke="#fff" strokeWidth="2" />
+        </>
+      ) : (
+        <text x="150" y="64" textAnchor="middle" fontSize="12" fill="#64748B">Your route draws here as you move</text>
+      )}
+    </svg>
+  );
+}
+
+export default function HudScreen({ onNavigateMap, onToast }) {
   // Vehicle Telemetry
   const [gForce, setGForce] = useState(0.34);
   const [peakG, setPeakG] = useState(2.85);
-  const [speed, setSpeed] = useState(5.2); // Walking pace km/h
+  const [speed, setSpeed] = useState(0); // km/h from GPS
   const [flashArmed, setFlashArmed] = useState(true);
   const [hardwareLive, setHardwareLive] = useState(false);
 
   // Live User GPS Telemetry
   const [userLocation, setUserLocation] = useState({
-    latitude: 17.3236,
-    longitude: 78.5353,
-    accuracy: 3.2,
-    speed: 5.2,
-    heading: 45,
-    isRealGps: true,
-    timestamp: new Date()
+    latitude: null,
+    longitude: null,
+    accuracy: null,
+    speed: 0,
+    heading: null,
+    isRealGps: false, // flips true on the first real GPS fix
+    timestamp: null
   });
+  const [gpsError, setGpsError] = useState(null);
 
   // Backend Pins & Auto Walking Simulation (20m)
   const [pins, setPins] = useState([]);
-  const [simulationActive, setSimulationActive] = useState(true); // Auto walking simulation active by default
+  const [simulationActive, setSimulationActive] = useState(false); // demo only, user-toggled
   const [simDistance, setSimDistance] = useState(20);
   const [simProgress, setSimProgress] = useState(15);
+
+  // Movement tracking (always on while the app is open)
+  const [move, setMove] = useState(tripRecorder.snapshot());
+  useEffect(() => {
+    tripRecorder.ensureRunning();
+    return tripRecorder.subscribe(setMove);
+  }, []);
+  useEffect(() => { tripRecorder.checkHazards(pins); }, [pins, move.pointCount]);
 
   // Audio & Alarm Controls
   const [alarmArmed, setAlarmArmed] = useState(true);
@@ -58,9 +110,7 @@ export default function HudScreen({ onNavigateMap }) {
   const fetchPins = async () => {
     try {
       const pinList = await api.getPins();
-      if (Array.isArray(pinList) && pinList.length > 0) {
-        setPins(pinList);
-      }
+      if (Array.isArray(pinList)) setPins(pinList);
     } catch (err) {
       console.warn('Failed to load pins for HUD proximity:', err);
     }
@@ -83,15 +133,15 @@ export default function HudScreen({ onNavigateMap }) {
             setUserLocation({
               latitude: pos.coords.latitude,
               longitude: pos.coords.longitude,
-              accuracy: Math.round(pos.coords.accuracy || 3),
-              speed: pos.coords.speed ? +(pos.coords.speed * 3.6).toFixed(1) : 5.0,
-              heading: pos.coords.heading || 0,
+              accuracy: Math.round(pos.coords.accuracy),
+              speed: pos.coords.speed ? +(pos.coords.speed * 3.6).toFixed(1) : 0,
+              heading: Number.isFinite(pos.coords.heading) ? pos.coords.heading : null,
               isRealGps: true,
               timestamp: new Date()
             });
           }
         },
-        (err) => console.log('HUD initial GPS note:', err.message),
+        (err) => setGpsError(err.code === 1 ? 'Location permission denied' : 'Waiting for GPS signal…'),
         { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 }
       );
 
@@ -102,17 +152,19 @@ export default function HudScreen({ onNavigateMap }) {
               ...prev,
               latitude: pos.coords.latitude,
               longitude: pos.coords.longitude,
-              accuracy: Math.round(pos.coords.accuracy || 3),
+              accuracy: Math.round(pos.coords.accuracy),
               speed: pos.coords.speed !== null && !isNaN(pos.coords.speed)
                 ? +(pos.coords.speed * 3.6).toFixed(1)
                 : prev.speed,
-              heading: pos.coords.heading || prev.heading,
+              heading: Number.isFinite(pos.coords.heading) ? pos.coords.heading : prev.heading,
               isRealGps: true,
               timestamp: new Date()
             }));
+            setGpsError(null);
+            setSpeed(pos.coords.speed !== null && !isNaN(pos.coords.speed) ? +(pos.coords.speed * 3.6).toFixed(1) : 0);
           }
         },
-        (err) => console.log('HUD continuous GPS note:', err.message),
+        (err) => { if (err.code === 1) setGpsError('Location permission denied'); },
         { enableHighAccuracy: true, maximumAge: 1000, timeout: 6000 }
       );
     }
@@ -130,12 +182,10 @@ export default function HudScreen({ onNavigateMap }) {
     const unsubscribe = sensorEngine.subscribe((engineState) => {
       setGForce(+(engineState.currentRms.toFixed(2)));
       setPeakG(+(engineState.peakRms.toFixed(2)));
-      if (engineState.speed > 1) {
-        setSpeed(+(engineState.speed.toFixed(1)));
-      }
       setHardwareLive(engineState.hardwareAvailable);
 
-      if (engineState.latitude && engineState.longitude) {
+      // Only trust the engine's position once it has a real GPS fix
+      if (engineState.gpsFix && engineState.latitude && engineState.longitude) {
         setUserLocation(prev => ({
           ...prev,
           latitude: engineState.latitude,
@@ -187,62 +237,43 @@ export default function HudScreen({ onNavigateMap }) {
     }
   };
 
-  // 5. Find Nearest Pothole from Database or Default 20m Ahead
+  // 5. Nearest real hazard ahead (same direction) within radar range
+  const RADAR_RANGE_M = 500;
+  const ALERT_RANGE_M = 200;
   const nearestHazard = useMemo(() => {
-    const livePins = (pins || []).filter(p => !['flagged', 'faded'].includes(p.status));
-    if (livePins.length > 0) {
-      const withDistance = livePins.map(pin => {
-        const dist = calculateDistanceMeters(
-          userLocation.latitude,
-          userLocation.longitude,
-          pin.latitude,
-          pin.longitude
-        );
-        return { ...pin, realDistanceMeters: dist };
-      });
-
-      withDistance.sort((a, b) => a.realDistanceMeters - b.realDistanceMeters);
-      const closest = withDistance[0];
-      if (closest.realDistanceMeters <= 200) {
-        return closest;
-      }
-    }
-
-    // Default target placed 20m ahead of current GPS
-    const exact20mLat = +(userLocation.latitude + 0.00018).toFixed(6);
-    const exact20mLng = +userLocation.longitude.toFixed(6);
-
-    return {
-      id: 'default-pothole-20m',
-      type: 'pothole',
-      severity: 'Critical',
-      severityLevel: 4,
-      latitude: exact20mLat,
-      longitude: exact20mLng,
-      depthCm: 14.5,
-      address: 'Hitech City Main Rd, near Cyber Gateway',
-      ward: 'Ward #104 GHMC West',
-      lane: 'Inner Left Lane',
-      confirmations: 8,
-      status: 'verified',
-      realDistanceMeters: 20
-    };
-  }, [pins, userLocation.latitude, userLocation.longitude]);
-
-  // 6. Active Display Distance (Auto Walking 20m Simulation vs Real GPS)
-  const currentDistanceMeters = useMemo(() => {
     if (simulationActive) {
-      return simDistance;
+      return {
+        id: 'demo-sim', type: 'pothole', severity: 'Severe', severityLevel: 3,
+        latitude: userLocation.latitude, longitude: userLocation.longitude,
+        address: 'Demo simulation — not a real hazard', status: 'demo', isDemo: true
+      };
     }
-    if (nearestHazard?.realDistanceMeters !== undefined) {
-      return nearestHazard.realDistanceMeters;
+    if (!userLocation.isRealGps) return null;
+    const userHeading = sensorEngine.state.heading;
+    let best = null;
+    for (const p of pins || []) {
+      if (['flagged', 'faded'].includes(p.status)) continue;
+      if (!sameDirection(userHeading, p.heading)) continue; // opposite-lane report
+      const dist = calculateDistanceMeters(userLocation.latitude, userLocation.longitude, p.latitude, p.longitude);
+      if (dist > RADAR_RANGE_M) continue;
+      if (userHeading != null && dist >= 15) {
+        const toPin = bearingDegrees(userLocation.latitude, userLocation.longitude, p.latitude, p.longitude);
+        if (headingDiff(userHeading, toPin) > 90) continue; // already behind us
+      }
+      if (!best || dist < best.realDistanceMeters) best = { ...p, realDistanceMeters: dist };
     }
-    return 20;
-  }, [simulationActive, simDistance, nearestHazard]);
+    return best;
+  }, [pins, userLocation.latitude, userLocation.longitude, userLocation.isRealGps, simulationActive]);
 
-  // Dynamic ETA Calculation
-  const walkSpeedMps = 1.35; // ~5 km/h walking speed (m/s)
-  const dynamicEta = Math.max(1, Math.round(currentDistanceMeters / walkSpeedMps));
+  // 6. Distance shown on the radar (null = nothing ahead)
+  const currentDistanceMeters = simulationActive
+    ? simDistance
+    : nearestHazard ? nearestHazard.realDistanceMeters : null;
+
+  // ETA from real GPS speed; walking pace as a floor so it still counts down on foot
+  const liveSpeedKmh = move.recording && move.pointCount > 1 ? move.currentSpeedKmh : speed;
+  const etaSpeedMps = Math.max(liveSpeedKmh / 3.6, 1.2);
+  const dynamicEta = currentDistanceMeters == null ? null : Math.max(1, Math.round(currentDistanceMeters / etaSpeedMps));
 
   // 7. Auto Walking Simulation of 20m (Smoothly walks from 20m down to 0m)
   useEffect(() => {
@@ -271,7 +302,8 @@ export default function HudScreen({ onNavigateMap }) {
   useEffect(() => {
     if (!alarmArmed || !nearestHazard) return;
     const key = String(nearestHazard.id || nearestHazard._id);
-    if (currentDistanceMeters <= 200 && currentDistanceMeters > 10 && !announcedRef.current.has(key)) {
+    if (currentDistanceMeters == null) return;
+    if (currentDistanceMeters <= ALERT_RANGE_M && currentDistanceMeters > 10 && !announcedRef.current.has(key)) {
       announcedRef.current.add(key);
       sensorEngine.speakAlert(nearestHazard.type, currentDistanceMeters);
       sensorEngine.vibrateForSeverity(nearestHazard.severityLevel || 3);
@@ -282,7 +314,7 @@ export default function HudScreen({ onNavigateMap }) {
 
   // 8b. Automatic Proximity Alarm Trigger (Runs alarm when approaching <= 10m)
   useEffect(() => {
-    if (!alarmArmed) return;
+    if (!alarmArmed || currentDistanceMeters == null) return;
 
     const now = Date.now();
     if (currentDistanceMeters <= 10 && now - lastAlertTimeRef.current > 1800) {
@@ -308,23 +340,28 @@ export default function HudScreen({ onNavigateMap }) {
   // Proximity Progress Bar Fill (0 to 100% as distance approaches 0m)
   const proximityProgressPct = simulationActive
     ? simProgress
-    : Math.min(100, Math.max(10, Math.round((1 - Math.min(25, currentDistanceMeters) / 25) * 100)));
+    : currentDistanceMeters == null ? 0
+    : Math.min(100, Math.max(4, Math.round((1 - currentDistanceMeters / ALERT_RANGE_M) * 100)));
 
-  const isCriticalProximity = currentDistanceMeters <= 10;
-  const isImpactImminent = currentDistanceMeters <= 4;
+  const hasTarget = currentDistanceMeters != null;
+  const isCriticalProximity = hasTarget && currentDistanceMeters <= 10;
+  const isImpactImminent = hasTarget && currentDistanceMeters <= 4;
+  const hazardName = { pothole: 'Pothole', 'speed-breaker': 'Speed Breaker', 'metal-plate': 'Metal Plate' }[nearestHazard?.type] || 'Hazard';
 
   return (
-    <div className="flex flex-col relative w-full pt-20 pb-28 px-4 gap-4 max-w-md mx-auto animate-fadeIn">
+    <div className="flex flex-col relative w-full screen-top-safe screen-bottom-safe px-4 gap-4 max-w-md mx-auto animate-fadeIn">
       {/* Subheader Tactile Status Pill with User's Exact GPS */}
       <div className="clay-surface rounded-2xl px-4 py-2.5 flex items-center justify-between border border-white/60 shadow-sm">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-2.5 h-2.5 rounded-full shrink-0 bg-[#10B981] animate-ping"></div>
           <div className="flex flex-col min-w-0">
             <span className="text-[11px] font-extrabold text-clay-dark tracking-wide uppercase truncate">
-              {userLocation.isRealGps ? 'LIVE GPS ACTIVE' : 'VEHICLE MODE ENGAGED'}
+              {userLocation.isRealGps ? 'LIVE GPS ACTIVE' : (gpsError || 'Waiting for GPS…')}
             </span>
             <span className="text-[10px] font-mono font-semibold text-clay-subtle truncate">
-              {(Number(userLocation?.latitude) || 17.3236).toFixed(4)}°N, {(Number(userLocation?.longitude) || 78.5353).toFixed(4)}°E (±{userLocation?.accuracy || 3}m)
+              {userLocation.isRealGps
+                ? `${userLocation.latitude.toFixed(4)}°N, ${userLocation.longitude.toFixed(4)}°E (±${userLocation.accuracy}m)`
+                : 'No position yet'}
             </span>
           </div>
         </div>
@@ -333,7 +370,7 @@ export default function HudScreen({ onNavigateMap }) {
             satellite_alt
           </span>
           <span className="text-[10px] font-bold text-clay-teal font-mono">
-            {userLocation.isRealGps ? 'REAL LOCK' : 'GPS LOCK'}
+            {!userLocation.isRealGps ? 'NO FIX' : userLocation.accuracy <= 20 ? 'REAL LOCK' : 'WEAK FIX'}
           </span>
         </div>
       </div>
@@ -394,7 +431,7 @@ export default function HudScreen({ onNavigateMap }) {
                   : 'PROXIMITY RADAR INTERCEPT'}
               </span>
               <span className="text-[10px] font-semibold text-slate-500">
-                {simulationActive ? 'Auto Walking Simulation (20m)' : 'Tracking Nearest Street Hazard'}
+                {simulationActive ? 'Demo simulation (not real)' : hasTarget ? `Nearest hazard ahead • ${RADAR_RANGE_M}m radar` : `Scanning ${RADAR_RANGE_M}m ahead`}
               </span>
             </div>
           </div>
@@ -403,7 +440,7 @@ export default function HudScreen({ onNavigateMap }) {
             isCriticalProximity ? 'bg-red-600 text-white animate-pulse' : 'clay-pill-coral text-white'
           }`}>
             <span className="material-symbols-outlined text-[14px]">timer</span>
-            <span>ETA ~{dynamicEta}s</span>
+            <span>{dynamicEta == null ? 'CLEAR' : `ETA ~${dynamicEta}s`}</span>
           </div>
         </div>
 
@@ -411,12 +448,14 @@ export default function HudScreen({ onNavigateMap }) {
         <div className="flex flex-col z-10 gap-1">
           <div className="flex items-baseline justify-between">
             <h3 className="text-xl font-extrabold text-clay-dark tracking-tight leading-tight">
-              {isImpactImminent ? (
+              {!hasTarget ? (
+                <span className="text-emerald-700">{userLocation.isRealGps ? 'Road clear ahead' : 'Getting your location…'}</span>
+              ) : isImpactImminent ? (
                 <span className="text-red-600 animate-pulse">IMPACT IMMINENT ({currentDistanceMeters}m)!</span>
               ) : isCriticalProximity ? (
-                <span className="text-red-600">Pothole Intercept: <span className="font-mono">{currentDistanceMeters}m</span> Ahead</span>
+                <span className="text-red-600">{hazardName}: <span className="font-mono">{currentDistanceMeters}m</span> Ahead</span>
               ) : (
-                <span>Approaching Pothole in <span className="text-red-500 font-mono">{currentDistanceMeters}m</span></span>
+                <span>Approaching {hazardName} in <span className="text-red-500 font-mono">{currentDistanceMeters}m</span></span>
               )}
             </h3>
             <span className="text-[11px] font-mono font-bold text-slate-600 bg-white/80 px-2 py-0.5 rounded-lg border border-slate-200">
@@ -425,11 +464,13 @@ export default function HudScreen({ onNavigateMap }) {
           </div>
 
           <p className="text-xs font-semibold text-clay-subtle">
-            {nearestHazard?.severity || 'Critical'} Pothole (Depth ~{nearestHazard?.depthCm || 14.5}cm) • {nearestHazard?.lane || 'Inner Left Lane'}
+            {hasTarget
+              ? `${nearestHazard?.severity || 'Unknown'} ${hazardName}${nearestHazard?.depthCm ? ` (Depth ~${nearestHazard.depthCm}cm)` : ''} • ${nearestHazard?.confirmations || 1} report(s)`
+              : `No reported hazards within ${RADAR_RANGE_M}m in your direction`}
           </p>
 
           <p className="text-[11px] font-medium text-slate-600 truncate mt-0.5">
-            📍 {nearestHazard?.address || 'Hitech City Main Rd, near Cyber Gateway'}
+            📍 {hasTarget ? (nearestHazard?.address || 'Location on map') : `${(pins || []).length} hazards on the map in total`}
           </p>
         </div>
 
@@ -437,10 +478,10 @@ export default function HudScreen({ onNavigateMap }) {
         <div className="flex items-center justify-between p-2.5 bg-white/70 clay-surface-sunken rounded-xl text-[11px] font-mono z-10 border border-slate-100">
           <div className="flex items-center gap-1.5 text-slate-600 min-w-0 truncate">
             <span className="material-symbols-outlined text-[15px] text-red-500">location_on</span>
-            <span className="truncate">TARGET: {nearestHazard?.latitude?.toFixed(4)}°, {nearestHazard?.longitude?.toFixed(4)}°</span>
+            <span className="truncate">{hasTarget && nearestHazard?.latitude != null ? `TARGET: ${nearestHazard.latitude.toFixed(4)}°, ${nearestHazard.longitude.toFixed(4)}°` : 'TARGET: none'}</span>
           </div>
           <span className="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 shrink-0">
-            {nearestHazard?.status === 'verified' ? 'VERIFIED' : 'ACTIVE'}
+            {!hasTarget ? 'CLEAR' : nearestHazard?.isDemo ? 'DEMO' : nearestHazard?.status === 'verified' ? 'VERIFIED' : 'UNVERIFIED'}
           </span>
         </div>
 
@@ -456,11 +497,56 @@ export default function HudScreen({ onNavigateMap }) {
           ></div>
         </div>
 
+        {/* Live movement log: speed, distance, heading, route */}
+        <div className="flex flex-col gap-2 z-10">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-bold tracking-wider text-slate-500 uppercase flex items-center gap-1.5">
+              <span className={`w-2 h-2 rounded-full ${move.recording ? 'bg-red-500 animate-pulse' : 'bg-slate-300'}`} />
+              Movement log {move.recording ? `• ${fmtDuration(move.durationS)}` : ''}
+            </span>
+            <button
+              type="button"
+              onClick={async () => {
+                const t = await tripRecorder.stop();
+                if (t) onToast && onToast(`🏁 Saved ${fmtDistance(t.distanceM)} in ${fmtDuration(t.durationS)} • new log started`);
+                tripRecorder.ensureRunning();
+              }}
+              className="text-[10px] font-bold px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 active:scale-95"
+            >
+              Save &amp; reset
+            </button>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {[
+              ['Speed', `${(move.currentSpeedKmh || 0).toFixed(1)}`, 'km/h'],
+              ['Avg', `${move.avgSpeedKmh || 0}`, 'km/h'],
+              ['Max', `${(move.maxSpeedKmh || 0).toFixed(1)}`, 'km/h'],
+              ['Distance', fmtDistance(move.distanceM || 0), ''],
+              ['Heading', compass(move.heading), ''],
+              ['GPS ±', move.accuracy != null ? `${move.accuracy}` : '—', 'm'],
+              ['Points', `${move.pointCount || 0}`, ''],
+              ['Passed', `${move.hazardsPassed || 0}`, 'hazards']
+            ].map(([label, val, unit]) => (
+              <div key={label} className="flex flex-col bg-white/70 rounded-lg px-2 py-1.5 border border-slate-100 min-w-0">
+                <span className="text-[8px] font-bold tracking-wider text-slate-500 uppercase">{label}</span>
+                <span className="text-[12px] font-extrabold text-clay-dark font-mono truncate">{val}<span className="text-[8px] text-slate-500 ml-0.5">{unit}</span></span>
+              </div>
+            ))}
+          </div>
+          <RouteSketch
+            points={move.points}
+            hazards={(pins || []).filter(p => move.last && calculateDistanceMeters(move.last.lat, move.last.lng, p.latitude, p.longitude) <= RADAR_RANGE_M)}
+          />
+          <p className="text-[10px] font-mono text-slate-600 truncate">
+            📍 {move.last ? `${move.last.lat.toFixed(5)}, ${move.last.lng.toFixed(5)} • ${new Date(move.last.t).toLocaleTimeString()}` : 'Waiting for first GPS fix…'}
+          </p>
+        </div>
+
         {/* Proximity Footer & Action Controls: 20M RANGE + Auto Walk Toggle + View on Map */}
         <div className="flex items-center justify-between text-xs font-semibold text-clay-subtle pt-1 z-10">
           <div className="flex items-center gap-2">
             <span className="font-mono text-[11px] font-bold text-clay-dark/80 bg-slate-200/60 px-2 py-0.5 rounded-md">
-              20M RANGE
+              {ALERT_RANGE_M}M ALERT
             </span>
 
             {/* Auto Walking Simulation of 20m Toggle Button */}
@@ -481,13 +567,13 @@ export default function HudScreen({ onNavigateMap }) {
               }`}
               title="Toggle 20m Auto Walking Simulation"
             >
-              {simulationActive ? '⏹ Auto Walk Active' : '▶ Auto Walk (20m)'}
+              {simulationActive ? '⏹ Stop Demo' : '▶ Demo Walk'}
             </button>
           </div>
 
           {/* Jump to Map Focus */}
           <button
-            onClick={() => onNavigateMap && onNavigateMap(nearestHazard)}
+            onClick={() => onNavigateMap && onNavigateMap(hasTarget && !nearestHazard?.isDemo ? nearestHazard : null)}
             className="flex items-center gap-1.5 text-blue-600 hover:text-blue-800 font-bold text-[11px] bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200 active:scale-95 transition-all shadow-sm"
           >
             <span>View on Map</span>
@@ -624,26 +710,17 @@ export default function HudScreen({ onNavigateMap }) {
         </div>
 
         {/* Display live pins from DB */}
-        {(pins.length > 0 ? pins.slice(0, 3) : [
-          {
-            id: 'mock-1',
-            type: 'pothole',
-            severity: 'Critical',
-            address: 'Cyber Towers Corridor',
-            latitude: 17.3237,
-            longitude: 78.5352,
-            confirmations: 6
-          },
-          {
-            id: 'mock-2',
-            type: 'speed-breaker',
-            severity: 'Moderate',
-            address: 'Mindspace Junction',
-            latitude: 17.438,
-            longitude: 78.354,
-            confirmations: 4
-          }
-        ]).map((item, idx) => {
+        {pins.length === 0 && (
+          <p className="text-xs text-slate-500 px-1">No hazards reported yet.</p>
+        )}
+        {[...pins]
+          .filter(p => !['faded'].includes(p.status))
+          .sort((a, b) => userLocation.isRealGps
+            ? calculateDistanceMeters(userLocation.latitude, userLocation.longitude, a.latitude, a.longitude)
+              - calculateDistanceMeters(userLocation.latitude, userLocation.longitude, b.latitude, b.longitude)
+            : 0)
+          .slice(0, 3)
+          .map((item, idx) => {
           const itemDist = calculateDistanceMeters(
             userLocation.latitude,
             userLocation.longitude,
@@ -671,7 +748,7 @@ export default function HudScreen({ onNavigateMap }) {
                     {item.address || `${(item?.type || 'pothole').toUpperCase()} • Ward #104`}
                   </span>
                   <span className="text-[10px] text-clay-subtle truncate font-mono">
-                    {itemDist >= 1000 ? `${(itemDist / 1000).toFixed(1)} km away` : `${itemDist} m away`} • {item.confirmations || 1} votes
+                    {!userLocation.isRealGps ? 'distance pending GPS' : itemDist >= 1000 ? `${(itemDist / 1000).toFixed(1)} km away` : `${itemDist} m away`} • {item.confirmations || 1} votes
                   </span>
                 </div>
               </div>

@@ -4,6 +4,36 @@
 // ============================================================================
 
 import { api } from '../api';
+import { loadHazardModel, classifyWindow } from '../ml/hazardClassifier';
+
+// ---- geo helpers (shared with HUD via export) ----
+export function distanceMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const r = d => (d * Math.PI) / 180;
+  const a = Math.sin(r(lat2 - lat1) / 2) ** 2 +
+    Math.cos(r(lat1)) * Math.cos(r(lat2)) * Math.sin(r(lng2 - lng1) / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+export function bearingDegrees(lat1, lng1, lat2, lng2) {
+  const r = d => (d * Math.PI) / 180;
+  const y = Math.sin(r(lng2 - lng1)) * Math.cos(r(lat2));
+  const x = Math.cos(r(lat1)) * Math.sin(r(lat2)) - Math.sin(r(lat1)) * Math.cos(r(lat2)) * Math.cos(r(lng2 - lng1));
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+// Smallest angle between two headings, 0..180
+export function headingDiff(a, b) {
+  const d = Math.abs(((a - b) % 360 + 540) % 360 - 180);
+  return d;
+}
+
+// Same-direction rule from the plan: hazards reported by traffic going the
+// other way (heading differs by >= 45 degrees) are not ours.
+export function sameDirection(userHeading, pinHeading, toleranceDeg = 45) {
+  if (userHeading == null || pinHeading == null) return true; // unknown -> don't filter
+  return headingDiff(userHeading, pinHeading) < toleranceDeg;
+}
 
 class SensorEngine {
   constructor() {
@@ -14,11 +44,13 @@ class SensorEngine {
     // DSP Configuration
     this.config = {
       sampleRateHz: 100,
-      thresholdG: 0.0,       // Kept to 0 for instant shake detection
+      thresholdG: 0.35,      // RMS (g) that wakes the ML classifier on a 0.5s window
+      minConfidence: 0.6,    // below this the ML result is ignored
       minWindowMs: 40,       // Minimum duration
       speedGateKmH: 0.0,     // Speed gate kept to 0
       highPassAlpha: 0.85,   // High-pass filter coefficient for gravity reject
       shakeThreshold: 4.5,   // Sensitive hand shake trigger (m/s²)
+      shakeThresholdG: 0.35, // deviation from 1G needed on 3 consecutive samples
       quietHours: false,
       nightFlash: true
     };
@@ -31,13 +63,16 @@ class SensorEngine {
       filteredZ: 0,
       currentRms: 0.28,
       peakRms: 0.35,
-      speed: 38.4,
+      speed: 0,
+      gpsFix: false,        // true only after a real GPS position arrives
+      accuracy: null,
       latitude: 17.440081,
       longitude: 78.348915,
       locationName: 'HITEC City, Hyderabad',
       lastClassification: null,
       consensusCount: 0,
-      hardwareAvailable: false
+      hardwareAvailable: false,
+      heading: null
     };
 
     // Waveform Ring Buffer (50 samples = 0.5s at 100Hz)
@@ -56,6 +91,7 @@ class SensorEngine {
   // Initialize and request hardware permissions (Android Chrome & Capacitor)
   async init() {
     if (typeof window === 'undefined') return;
+    loadHazardModel();
 
     // Check if DeviceMotionEvent exists
     if ('DeviceMotionEvent' in window) {
@@ -78,8 +114,11 @@ class SensorEngine {
     if (navigator.geolocation) {
       navigator.geolocation.watchPosition(
         (pos) => {
+          this.updateHeading(pos.coords);
           this.state.latitude = pos.coords.latitude;
           this.state.longitude = pos.coords.longitude;
+          this.state.accuracy = pos.coords.accuracy;
+          this.state.gpsFix = true;
           if (pos.coords.speed !== null && !isNaN(pos.coords.speed)) {
             this.state.speed = Math.max(0, pos.coords.speed * 3.6); // m/s to km/h
           }
@@ -90,7 +129,33 @@ class SensorEngine {
     }
   }
 
+  // Direction of travel (degrees from north). Uses GPS heading when moving,
+  // otherwise the bearing between successive fixes at least 8m apart.
+  updateHeading(coords) {
+    const moving = coords.speed != null && coords.speed > 1.0;
+    if (moving && coords.heading != null && !isNaN(coords.heading)) {
+      this.state.heading = coords.heading;
+      this.headingAnchor = { lat: coords.latitude, lng: coords.longitude };
+      return;
+    }
+    const a = this.headingAnchor;
+    if (!a) {
+      this.headingAnchor = { lat: coords.latitude, lng: coords.longitude };
+      return;
+    }
+    if (distanceMeters(a.lat, a.lng, coords.latitude, coords.longitude) >= 8) {
+      this.state.heading = bearingDegrees(a.lat, a.lng, coords.latitude, coords.longitude);
+      this.headingAnchor = { lat: coords.latitude, lng: coords.longitude };
+    }
+  }
+
   bindMotionListener() {
+    // Sensors deliver zero/partial readings for a moment after the listener is
+    // attached, which looked like a 1G "shake" and filed a fake report on launch.
+    // Ignore a warm-up period, skip invalid samples, and require the spike to
+    // persist across several consecutive samples.
+    this.motionStartTime = Date.now();
+    this.shakeStreak = 0;
     this.lastShakeTime = 0;
     this.lastAccX = 0;
     this.lastAccY = 0;
@@ -109,6 +174,8 @@ class SensorEngine {
       const gy = (accWithG && accWithG.y !== null) ? accWithG.y : 0;
       const gz = (accWithG && accWithG.z !== null) ? accWithG.z : 9.8;
       const magG = Math.sqrt(gx * gx + gy * gy + gz * gz);
+      // A resting phone always reads ~9.8 m/s^2; far below that is a bogus/startup sample
+      if (magG < 4) return;
       const totalG = magG / 9.80665;
       const deltaG = Math.abs(totalG - 1.0); // 0 at rest, >0.22 on any hand shake
 
@@ -127,8 +194,12 @@ class SensorEngine {
       const now = Date.now();
 
       // Hand shake detection with 1200ms debounce (threshold 0.22G deviation from resting state)
-      if (shakeScore >= 0.22 && (now - this.lastShakeTime > 1200)) {
+      const warmedUp = now - this.motionStartTime > 2500;
+      this.shakeStreak = shakeScore >= this.config.shakeThresholdG ? this.shakeStreak + 1 : 0;
+      if (warmedUp && document.visibilityState === 'visible' &&
+          this.shakeStreak >= 3 && (now - this.lastShakeTime > 1500)) {
         this.lastShakeTime = now;
+        this.shakeStreak = 0;
         console.log(`📱 Physical Phone Shake Detected! Deviation: ${shakeScore.toFixed(2)}G`);
         this.triggerShakeHazard(Math.max(1.05, 1.0 + shakeScore * 1.5));
       }
@@ -242,11 +313,23 @@ class SensorEngine {
     const peakToPeak = maxPeak - minTrough;
     const asymmetry = Math.abs(maxPeak) / (Math.abs(minTrough) + 0.001);
 
-    // Classification Rules: For 1.0G demo, classify as pothole hazard
+    // Trained 4-class model (ml/train_classifier.py); rules below are the fallback
+    const ml = classifyWindow(buffer);
     let predictedClass = 'pothole';
     let confidence = 0.96;
 
-    if (zeroCrossings > 12 && peakToPeak > 2.0) {
+    if (ml) {
+      this.lastTriggerTime = Date.now();
+      if (ml.type === 'flat-road' || ml.confidence < this.config.minConfidence) {
+        this.state.lastClassification = {
+          type: ml.type, confidence: +ml.confidence.toFixed(2), ignored: true,
+          probabilities: ml.probabilities, timestamp: new Date().toISOString()
+        };
+        return;
+      }
+      predictedClass = ml.type;
+      confidence = ml.confidence;
+    } else if (zeroCrossings > 12 && peakToPeak > 2.0) {
       predictedClass = 'metal-plate';
       confidence = 0.92;
     } else if (asymmetry < 1.4 && zeroCrossings <= 6 && peakG < 1.4) {
@@ -258,11 +341,13 @@ class SensorEngine {
     }
 
     this.lastTriggerTime = Date.now();
-    const severity = { level: 4, label: 'Critical' };
+    const severity = this.calculateSeverity(Math.max(1.0, peakG * 3), this.state.speed);
 
     this.state.lastClassification = {
       type: predictedClass,
       confidence: +(confidence.toFixed(2)),
+      probabilities: ml ? ml.probabilities : undefined,
+      model: ml ? `mlp (${ml.modelSource})` : 'rules',
       severity: severity.label,
       severityLevel: severity.level,
       peakG: +(Math.max(1.0, peakG).toFixed(2)),
@@ -438,6 +523,7 @@ class SensorEngine {
         latitude: lat,
         longitude: lng,
         speed: +(this.state.speed || 5.0).toFixed(1),
+        heading: this.state.heading != null ? Math.round(this.state.heading) : null,
         source: 'vehicle_sensor_1g',
         reporterId: 'roadbump-demo-phone-1',
         gForce: `${gVal.toFixed(2)}G`,

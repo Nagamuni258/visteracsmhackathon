@@ -3,6 +3,27 @@
 
 ---
 
+### 🆕 UPDATE (2026-12-04): gaps closed since this analysis
+
+| Gap | Now | Where |
+|-----|-----|-------|
+| Community auto-status | Votes reach the server; 3 confirms → verified, 2 rejects → flagged; one vote per device/user; live SSE update | `backend/index.js` feedback route, `MapScreen.jsx` |
+| 4-class ML classifier | MLP trained on **synthetic** waveforms (98% on synthetic test set, unproven on real roads); same weights run in JS and Java | `ml/train_classifier.py`, `frontend/public/models/hazardModel.json`, `src/ml/hazardClassifier.js`, `HazardModel.java` |
+| Background 100Hz service | Android foreground service (accelerometer + GPS, speed-gated ≥10 km/h) classifies and reports with screen off | `HazardDetectionService.java`, `HazardServicePlugin.java`, settings toggle |
+| Native app | Native Java plugins inside the Capacitor app (not a full Kotlin/Compose rewrite) | `frontend/android/app/src/main/java/com/roadbump/app/` |
+| OTP phone auth | `/api/auth/otp/*`, HMAC tokens, dev / Twilio / MSG91 providers, `REQUIRE_AUTH` switch | `backend/services/otpAuthService.js`, `LoginSheet.jsx` |
+| Perceptual-hash duplicates | 64-bit dHash per photo; reports within 6 bits of an existing photo rejected (409) | `src/utils/photoHash.js`, `POST /api/pins` |
+| Directional verification | Heading stored on pins; duplicates merge only within 45°; HUD skips opposite-lane / behind hazards | `sensorEngine.js`, `HudScreen.jsx`, `findNearbyDuplicate` |
+| Adaptive flash | Flash only when brightness < 20% or ambient light < 10 lux (native); clock fallback on web | `AmbientLightPlugin.java`, `App.jsx` |
+| Quiet hours, voice, haptics | 22:00–05:00 silent mode; spoken "Pothole ahead, N meters"; 4 severity vibration patterns | `sensorEngine.js`, `HudScreen.jsx` |
+| 7-day fade | Runs hourly, also without MongoDB; faded pins drawn grey | `expireStalePins`, `MapScreen.jsx` |
+| Duplicate reports | Same type within 50 m (same direction) merged into one pin | `findNearbyDuplicate` |
+| Offline | Reports queued in localStorage and auto-synced (no offline map tiles / service worker yet) | `api.js` |
+
+Still open: full Kotlin/Compose app, Room DB, CameraX + EXIF stamping, FCM proximity push, offline map tiles, and a model trained on **real** recordings.
+
+---
+
 ### ✅ IMPLEMENTED (Working)
 
 | Feature | Status | Location |

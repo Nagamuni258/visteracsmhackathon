@@ -18,8 +18,20 @@ body {
   min-height: 100vh;
 }
 
-.pb-safe { padding-bottom: env(safe-area-inset-bottom, 16px); }
-.pt-safe { padding-top: env(safe-area-inset-top, 16px); }
+:root {
+  --sat: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --sab: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+  --sal: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
+  --sar: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
+}
+/* Notch / status-bar / gesture-bar aware spacing */
+.pb-safe { padding-bottom: max(var(--sab), 8px); }
+.pt-safe { padding-top: var(--sat); }
+.header-safe { padding-top: calc(var(--sat) + 0.625rem); padding-left: var(--sal); padding-right: var(--sar); }
+.screen-top-safe { padding-top: calc(var(--sat) + 5rem); }
+.screen-top-safe-map { padding-top: calc(var(--sat) + 4rem); }
+.screen-bottom-safe { padding-bottom: calc(var(--sab) + 7rem); }
+.below-header-safe { top: calc(var(--sat) + 5rem); }
 ::-webkit-scrollbar { display: none; }
 
 /* Tactile Claymorphism Standard Utilities */

@@ -8,12 +8,110 @@ const cron = require('node-cron');
 const { uploadPDFToGovernment } = require('./services/governmentUploadService');
 const { uploadReportToGoogleSheets, loadLocalSheetsRecords, getGoogleAppsScriptTemplate } = require('./services/googleSheetsService');
 require('dotenv').config();
+const otpAuth = require('./services/otpAuthService');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
 app.use(cors());
-app.use(express.json());
+// Photos arrive as base64 data URLs (often 100KB-2MB); the 100KB default rejected them with 413
+app.use(express.json({ limit: '12mb' }));
+app.use(otpAuth.attachUser);
+
+// ---- Phone OTP login ----
+app.get('/api/auth/config', (req, res) => {
+  res.json({ success: true, required: otpAuth.authRequired(), provider: otpAuth.provider(), user: req.user || null });
+});
+app.post('/api/auth/otp/request', async (req, res) => {
+  const out = await otpAuth.requestOtp(req.body && req.body.phone);
+  res.status(out.status).json(out.body);
+});
+app.post('/api/auth/otp/verify', (req, res) => {
+  const out = otpAuth.verifyOtp(req.body && req.body.phone, req.body && req.body.code);
+  res.status(out.status).json(out.body);
+});
+app.get('/api/auth/me', (req, res) => {
+  if (!req.user) return res.status(401).json({ success: false, message: 'Not signed in' });
+  res.json({ success: true, user: req.user });
+});
+
+// ---- Trip recordings (GPS track + speed stats) ----
+const MAX_TRIP_POINTS = 5000;
+function cleanTrip(body, user) {
+  const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  const points = Array.isArray(body.points) ? body.points.slice(0, MAX_TRIP_POINTS) : [];
+  return {
+    tripId: String(body.id || `trip-${Date.now()}`).slice(0, 64),
+    deviceId: String(body.deviceId || 'unknown').slice(0, 64),
+    userId: user ? user.sub : null,
+    startedAt: body.startedAt || null,
+    endedAt: body.endedAt || null,
+    durationS: num(body.durationS),
+    distanceM: num(body.distanceM),
+    avgSpeedKmh: num(body.avgSpeedKmh),
+    maxSpeedKmh: num(body.maxSpeedKmh),
+    detections: num(body.detections),
+    hazardsPassed: Array.isArray(body.hazardsPassed) ? body.hazardsPassed.slice(0, 500).map(String) : [],
+    pointCount: points.length,
+    points: points
+      .filter(p => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)))
+      .map(p => ({ t: num(p.t), lat: num(p.lat), lng: num(p.lng), speedKmh: p.speedKmh == null ? null : num(p.speedKmh), heading: p.heading == null ? null : num(p.heading), acc: num(p.acc) })),
+    receivedAt: new Date().toISOString()
+  };
+}
+
+app.post('/api/trips', async (req, res) => {
+  try {
+    const trip = cleanTrip(req.body || {}, req.user);
+    if (tripsCollection) {
+      await tripsCollection.updateOne({ tripId: trip.tripId, deviceId: trip.deviceId }, { $set: trip }, { upsert: true });
+    } else {
+      memoryTrips = [trip, ...memoryTrips.filter(t => !(t.tripId === trip.tripId && t.deviceId === trip.deviceId))].slice(0, 500);
+    }
+    broadcastEvent('trip_recorded', { tripId: trip.tripId, distanceM: trip.distanceM, durationS: trip.durationS });
+    res.status(201).json({ success: true, data: { tripId: trip.tripId, pointCount: trip.pointCount } });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// GET /api/trips?deviceId=... -> summaries (no points); signed-in users get their own trips
+app.get('/api/trips', async (req, res) => {
+  try {
+    const filter = req.user ? { userId: req.user.sub } : { deviceId: String(req.query.deviceId || '') };
+    let list;
+    if (tripsCollection) {
+      list = await tripsCollection.find(filter, { projection: { points: 0, _id: 0 } }).sort({ startedAt: -1 }).limit(50).toArray();
+    } else {
+      list = memoryTrips.filter(t => Object.entries(filter).every(([k, v]) => t[k] === v)).map(({ points, ...rest }) => rest);
+    }
+    res.json({ success: true, data: list });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// GET /api/trips/:tripId?deviceId=... -> full trip with GPS points
+app.get('/api/trips/:tripId', async (req, res) => {
+  const filter = { tripId: req.params.tripId, ...(req.user ? { userId: req.user.sub } : { deviceId: String(req.query.deviceId || '') }) };
+  const trip = tripsCollection
+    ? await tripsCollection.findOne(filter, { projection: { _id: 0 } })
+    : memoryTrips.find(t => Object.entries(filter).every(([k, v]) => t[k] === v));
+  if (!trip) return res.status(404).json({ success: false, message: 'Trip not found' });
+  res.json({ success: true, data: trip });
+});
+
+// ---- Photo duplicate detection (64-bit dHash from the app, hex) ----
+const PHOTO_HASH_MAX_DISTANCE = 6; // bits out of 64
+function hammingHex(a, b) {
+  if (!a || !b || a.length !== b.length) return 64;
+  let d = 0;
+  for (let i = 0; i < a.length; i += 8) {
+    let x = (parseInt(a.slice(i, i + 8), 16) ^ parseInt(b.slice(i, i + 8), 16)) >>> 0;
+    while (x) { d += x & 1; x >>>= 1; }
+  }
+  return d;
+}
 
 // --- Real-time Multi-Device Event Stream (SSE) ---
 const sseClients = new Set();
@@ -59,6 +157,8 @@ app.get('/api/events', (req, res) => {
 // --- MongoDB Connection ---
 let mongoClient = null;
 let hazardsCollection = null;
+let tripsCollection = null;
+let memoryTrips = [];
 
 async function connectToMongo() {
   const uri = process.env.MONGO_URI || 'mongodb://localhost:27017';
@@ -69,6 +169,9 @@ async function connectToMongo() {
     mongoClient = client;
     const db = client.db('roadbump');
     hazardsCollection = db.collection('hazards');
+    tripsCollection = db.collection('trips');
+    await tripsCollection.createIndex({ deviceId: 1, startedAt: -1 });
+    await tripsCollection.createIndex({ userId: 1, startedAt: -1 });
     // Ensure indexes for faster queries
     await hazardsCollection.createIndex({ latitude: 1, longitude: 1 });
     await hazardsCollection.createIndex({ status: 1 });
@@ -188,9 +291,16 @@ function distanceMeters(lat1, lng1, lat2, lng2) {
 }
 
 const DUPLICATE_RADIUS_M = 50;
-async function findNearbyDuplicate(type, lat, lng) {
+function headingDiff(a, b) {
+  return Math.abs(((a - b) % 360 + 540) % 360 - 180);
+}
+
+// Same hazard = same type, within 50m, and (when both are known) travelling
+// in the same direction (< 45 deg) so opposite-lane hazards stay separate.
+async function findNearbyDuplicate(type, lat, lng, heading = null) {
   const live = p => p.type === type && !['flagged', 'faded'].includes(p.status) &&
-    distanceMeters(lat, lng, p.latitude, p.longitude) <= DUPLICATE_RADIUS_M;
+    distanceMeters(lat, lng, p.latitude, p.longitude) <= DUPLICATE_RADIUS_M &&
+    (heading == null || p.heading == null || headingDiff(heading, p.heading) < 45);
   if (hazardsCollection) {
     const d = 0.0006; // ~65m bounding box, refined by haversine below
     const candidates = await hazardsCollection.find({
@@ -359,7 +469,7 @@ app.get('/api/pins', async (req, res) => {
 });
 
 // POST /api/pins - Report / Create new hazard pin
-app.post('/api/pins', async (req, res) => {
+app.post('/api/pins', otpAuth.requireUserIfEnabled, async (req, res) => {
   try {
     const {
       type = 'pothole',
@@ -385,9 +495,28 @@ app.post('/api/pins', async (req, res) => {
 
     const latFloat = parseFloat(latitude);
     const lngFloat = parseFloat(longitude);
+    const photoHash = typeof req.body.photoHash === 'string' && /^[0-9a-f]{16}$/.test(req.body.photoHash) ? req.body.photoHash : null;
+    const heading = Number.isFinite(parseFloat(req.body.heading)) ? ((parseFloat(req.body.heading) % 360) + 360) % 360 : null;
+
+    // Reject a photo that was already used for another report (spam / re-upload)
+    if (photoHash) {
+      const all = hazardsCollection
+        ? await hazardsCollection.find({ photoHash: { $exists: true, $ne: null } }, { projection: { photoHash: 1, type: 1 } }).toArray()
+        : pins.filter(p => p.photoHash);
+      const match = all.find(p => hammingHex(p.photoHash, photoHash) <= PHOTO_HASH_MAX_DISTANCE);
+      if (match) {
+        return res.status(409).json({
+          success: false,
+          code: 'duplicate_photo',
+          message: 'This photo was already used for another report. Take a new photo.',
+          matchId: String(match.id || match._id)
+        });
+      }
+    }
+
     // Merge reports of the same hazard within 50m instead of creating a duplicate pin
     if (!req.body.allowDuplicate) {
-      const dup = await findNearbyDuplicate(type, latFloat, lngFloat);
+      const dup = await findNearbyDuplicate(type, latFloat, lngFloat, heading);
       if (dup) {
         const now = new Date().toISOString();
         let mergedPin;
@@ -420,7 +549,10 @@ app.post('/api/pins', async (req, res) => {
       depthCm: parseFloat(depthCm) || 8.5,
       civicStatus,
       ward,
-      reporterId,
+      reporterId: req.user ? req.user.sub : reporterId,
+      reporterVerified: !!req.user,
+      photoHash,
+      heading,
       status: req.body.status || 'provisional',
       confirmations: parseInt(req.body.confirmations) || (req.body.status === 'verified' ? 4 : 1),
       rejections: 0,
@@ -572,10 +704,11 @@ app.patch('/api/pins/:id/approve', async (req, res) => {
 // ==========================================
 
 // POST /api/pins/:id/feedback - Cast positive or negative confirmation vote
-app.post('/api/pins/:id/feedback', async (req, res) => {
+app.post('/api/pins/:id/feedback', otpAuth.requireUserIfEnabled, async (req, res) => {
   try {
     const { id } = req.params;
-    const { vote, deviceId } = req.body; // 'confirm' (thumbs up) or 'reject' (thumbs down)
+    const { vote } = req.body; // 'confirm' (thumbs up) or 'reject' (thumbs down)
+    const deviceId = req.user ? req.user.sub : req.body.deviceId; // one vote per person when signed in
 
     if (!['confirm', 'reject'].includes(vote)) {
       return res.status(400).json({ success: false, message: 'Vote must be "confirm" or "reject"' });

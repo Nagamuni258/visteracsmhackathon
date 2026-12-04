@@ -1,4 +1,6 @@
 // Dynamically resolve API URL so USB tethering / local network IP works seamlessly on Android
+import { dHashFromDataUrl } from './utils/photoHash';
+
 export const DEFAULT_LAN_IP = '172.16.2.161';
 let detectedFastBase = null;
 
@@ -40,6 +42,24 @@ if (typeof window !== 'undefined') {
   })();
 }
 
+// ---- Auth (phone OTP) ----
+const AUTH_KEY = 'roadbump_auth';
+export const getAuth = () => {
+  try { return JSON.parse(localStorage.getItem(AUTH_KEY) || 'null'); } catch { return null; }
+};
+const setAuth = (auth) => {
+  try {
+    if (auth) localStorage.setItem(AUTH_KEY, JSON.stringify(auth));
+    else localStorage.removeItem(AUTH_KEY);
+  } catch { /* storage unavailable */ }
+};
+const jsonHeaders = () => {
+  const h = { 'Content-Type': 'application/json' };
+  const auth = getAuth();
+  if (auth && auth.token) h.Authorization = `Bearer ${auth.token}`;
+  return h;
+};
+
 // Stable per-install id so the backend can enforce one vote per device
 export const getDeviceId = () => {
   try {
@@ -67,9 +87,13 @@ const writeQueue = (q) => {
 };
 
 const postPin = async (pinData) => {
+  // Fingerprint the photo so the server can reject re-used images
+  if (!pinData.photoHash && typeof pinData.photoUrl === 'string' && pinData.photoUrl.startsWith('data:image')) {
+    try { pinData = { ...pinData, photoHash: await dHashFromDataUrl(pinData.photoUrl) }; } catch { /* not decodable */ }
+  }
   const res = await fetch(`${getApiBase()}/pins`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: jsonHeaders(),
     body: JSON.stringify(pinData)
   });
   return await res.json();
@@ -106,6 +130,35 @@ if (typeof window !== 'undefined') {
 
 export const api = {
   getBaseUrl: getApiBase,
+
+  getAuthConfig: async () => {
+    const res = await fetch(`${getApiBase()}/auth/config`, { headers: jsonHeaders() });
+    return await res.json();
+  },
+  requestOtp: async (phone) => {
+    const res = await fetch(`${getApiBase()}/auth/otp/request`, {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ phone })
+    });
+    return await res.json();
+  },
+  verifyOtp: async (phone, code) => {
+    const res = await fetch(`${getApiBase()}/auth/otp/verify`, {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ phone, code })
+    });
+    const data = await res.json();
+    if (data.success) setAuth({ token: data.token, user: data.user });
+    return data;
+  },
+  getUser: () => (getAuth() || {}).user || null,
+  saveTrip: async (trip) => {
+    const res = await fetch(`${getApiBase()}/trips`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify(trip) });
+    return await res.json();
+  },
+  getTrips: async () => {
+    const res = await fetch(`${getApiBase()}/trips?deviceId=${encodeURIComponent(getDeviceId())}`, { headers: jsonHeaders() });
+    return await res.json();
+  },
+  signOut: () => setAuth(null),
   getOfflineQueueSize: () => readQueue().length,
   flushOfflineQueue,
   
@@ -178,7 +231,7 @@ export const api = {
   submitFeedback: async (id, vote) => {
     const res = await fetch(`${getApiBase()}/pins/${id}/feedback`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders(),
       body: JSON.stringify({ vote, deviceId: getDeviceId() })
     });
     return await res.json();
@@ -223,7 +276,7 @@ export const api = {
   sendNotification: async (payload) => {
     const res = await fetch(`${getApiBase()}/notify`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders(),
       body: JSON.stringify(payload)
     });
     return await res.json();
@@ -234,7 +287,7 @@ export const api = {
     try {
       const res = await fetch(`${getApiBase()}/pins/${id}/google-sheets`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: jsonHeaders(),
         body: JSON.stringify({ webhookUrl })
       });
       return await res.json();
