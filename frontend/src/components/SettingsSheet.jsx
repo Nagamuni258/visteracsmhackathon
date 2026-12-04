@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { api } from '../api';
 import { sensorEngine } from '../services/sensorEngine';
-import { isNative } from '../utils/nativeBridge';
+import { isNative, openAppSettings } from '../utils/nativeBridge';
+import { resetOnboarding } from './Onboarding';
 
 const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.1.0';
 const SETTINGS_KEY = 'roadbump_settings';
@@ -144,6 +145,8 @@ export default function SettingsSheet({
             <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">About</h3>
             <div className="bg-white rounded-2xl overflow-hidden">
               {privacyUrl && <Row icon="policy" title="Privacy policy" onClick={() => window.open(privacyUrl, '_blank')} />}
+              {isNative() && <Row icon="app_settings_alt" title="App permissions" subtitle="Location, camera, notifications" onClick={openAppSettings} />}
+              <Row icon="school" title="Show intro again" onClick={() => { resetOnboarding(); window.location.reload(); }} />
               <Row icon="info" title="Version" subtitle={`RoadBump ${APP_VERSION}`} onClick={() => setDevTaps(t => t + 1)} />
             </div>
           </section>

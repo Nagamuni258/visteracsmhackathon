@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { requestPermissions, openAppSettings } from '../utils/nativeBridge';
 
 const TYPES = [
   { id: 'pothole', label: 'Pothole', icon: 'warning' },
@@ -67,6 +68,11 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
 
   const startCamera = async () => {
     setCameraError(null);
+    const p = await requestPermissions(['camera']);
+    if (p.camera === 'denied') {
+      setCameraError('Camera permission is off. Allow it in Android settings, or choose a photo instead.');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false
@@ -177,6 +183,9 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
               <span className="material-symbols-outlined text-[48px]">photo_camera</span>
               <span className="text-sm">Take a clear photo of the hazard from a safe place</span>
               {cameraError && <span className="text-xs text-amber-300">{cameraError}</span>}
+              {cameraError && cameraError.startsWith('Camera permission') && (
+                <button type="button" className="mt-1 h-9 px-3 rounded-xl bg-white text-slate-800 text-xs font-bold" onClick={openAppSettings}>Open Android settings</button>
+              )}
             </div>
           )}
         </div>
@@ -238,6 +247,12 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
             {fix ? `${fix.lat.toFixed(5)}, ${fix.lng.toFixed(5)} • ±${fix.acc} m` : gpsError || 'Stand near the hazard'}
           </p>
         </div>
+        {!fix && gpsError && gpsError.startsWith('Location permission') && (
+          <button type="button" className="h-9 px-3 rounded-xl bg-[#1A73E8] text-white text-xs font-bold"
+            onClick={async () => { const p = await requestPermissions(['location']); if (p.location === 'granted') window.location.reload(); else openAppSettings(); }}>
+            Fix
+          </button>
+        )}
       </section>
 
       <button type="button" disabled={!canSubmit} onClick={submit}

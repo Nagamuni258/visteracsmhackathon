@@ -7,6 +7,7 @@ import ReportScreen from './screens/ReportScreen';
 import SensorScreen from './screens/SensorScreen';
 import CivicScreen from './screens/CivicScreen';
 import LoginSheet from './components/LoginSheet';
+import Onboarding, { needsOnboarding } from './components/Onboarding';
 import SettingsSheet, { loadSettings, saveSettings, applySettings } from './components/SettingsSheet';
 import {
   getLightLevel, startBackgroundDetection, stopBackgroundDetection,
@@ -31,9 +32,10 @@ export default function App() {
   const [authUser, setAuthUser] = useState(api.getUser());
   const [authRequired, setAuthRequired] = useState(false);
   // Show sign-in on launch unless signed in or the user chose "continue as guest"
-  const [showLogin, setShowLogin] = useState(() => {
-    try { return !api.getUser() && localStorage.getItem('roadbump_guest') !== '1'; } catch { return true; }
-  });
+  const [showOnboarding, setShowOnboarding] = useState(needsOnboarding);
+  const wantsLogin = () => { try { return !api.getUser() && localStorage.getItem('roadbump_guest') !== '1'; } catch { return true; } };
+  // Sign-in is offered after onboarding, never on top of it
+  const [showLogin, setShowLogin] = useState(() => !needsOnboarding() && wantsLogin());
   const [bgDetection, setBgDetection] = useState(false);
 
   useEffect(() => {
@@ -177,6 +179,15 @@ export default function App() {
 
   const isAdmin = authUser?.role === 'admin';
   useEffect(() => { if (activeTab === 'civic' && !isAdmin) setActiveTab('hud'); }, [activeTab, isAdmin]);
+
+  if (showOnboarding) {
+    return (
+      <Onboarding onDone={() => {
+        setShowOnboarding(false);
+        if (wantsLogin()) setShowLogin(true);
+      }} />
+    );
+  }
 
   return (
     <div className="flex flex-col min-h-screen bg-[#EEF2F7] text-[#243248] antialiased select-none font-['Poppins']">

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { sensorEngine, sameDirection, bearingDegrees, headingDiff } from '../services/sensorEngine';
 import { api } from '../api';
 import { tripRecorder } from '../services/tripRecorder';
+import { requestPermissions, openAppSettings } from '../utils/nativeBridge';
 
 // Helper to compute exact distance in meters using Haversine formula
 function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
@@ -86,6 +87,11 @@ export default function HudScreen({ onNavigateMap, onToast }) {
     timestamp: null
   });
   const [gpsError, setGpsError] = useState(null);
+  const fixLocationPermission = async () => {
+    const p = await requestPermissions(['location']);
+    if (p.location === 'granted') { setGpsError(null); window.location.reload(); }
+    else openAppSettings();
+  };
 
   // Backend Pins & Auto Walking Simulation (20m)
   const [pins, setPins] = useState([]);
@@ -365,6 +371,10 @@ export default function HudScreen({ onNavigateMap, onToast }) {
             </span>
           </div>
         </div>
+        {gpsError === 'Location permission denied' ? (
+          <button type="button" onClick={fixLocationPermission}
+            className="shrink-0 h-8 px-3 rounded-full bg-[#1A73E8] text-white text-[11px] font-bold">Fix</button>
+        ) : (
         <div className="flex items-center gap-1.5 clay-surface-sunken px-2.5 py-1 rounded-full shrink-0">
           <span className="material-symbols-outlined text-[14px] text-clay-teal font-bold">
             satellite_alt
@@ -373,6 +383,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
             {!userLocation.isRealGps ? 'NO FIX' : userLocation.accuracy <= 20 ? 'REAL LOCK' : 'WEAK FIX'}
           </span>
         </div>
+        )}
       </div>
 
       {/* Shake-to-Register Indicator Pill */}

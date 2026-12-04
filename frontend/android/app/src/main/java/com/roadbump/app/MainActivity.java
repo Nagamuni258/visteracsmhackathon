@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
         // Native RoadBump plugins must be registered before the bridge starts
         registerPlugin(AmbientLightPlugin.class);
         registerPlugin(HazardServicePlugin.class);
+        registerPlugin(PermissionsPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
