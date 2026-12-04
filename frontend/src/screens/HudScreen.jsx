@@ -549,6 +549,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
               {ALERT_RANGE_M}M ALERT
             </span>
 
+            {import.meta.env.DEV && (<>
             {/* Auto Walking Simulation of 20m Toggle Button */}
             <button
               onClick={() => {
@@ -569,6 +570,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
             >
               {simulationActive ? '⏹ Stop Demo' : '▶ Demo Walk'}
             </button>
+            </>)}
           </div>
 
           {/* Jump to Map Focus */}

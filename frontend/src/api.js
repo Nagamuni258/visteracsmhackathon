@@ -4,8 +4,14 @@ import { dHashFromDataUrl } from './utils/photoHash';
 export const DEFAULT_LAN_IP = '172.16.2.161';
 let detectedFastBase = null;
 
+// Production builds set VITE_API_BASE (e.g. https://api.roadbump.app/api) in
+// .env.production. Development falls back to the laptop over USB/LAN.
+const CONFIGURED_API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '');
+
 const getApiBase = () => {
   if (typeof window !== 'undefined') {
+    const devOverride = import.meta.env.DEV || !CONFIGURED_API_BASE;
+    if (!devOverride) return CONFIGURED_API_BASE;
     // Check if user set custom host override
     const savedHost = localStorage.getItem('roadbump_api_host');
     if (savedHost) {
@@ -25,8 +31,8 @@ const getApiBase = () => {
   return `http://${DEFAULT_LAN_IP}:5000/api`;
 };
 
-// Auto-probe fastest reachable backend endpoint on app boot
-if (typeof window !== 'undefined') {
+// Auto-probe fastest reachable backend endpoint on app boot (development only)
+if (typeof window !== 'undefined' && !CONFIGURED_API_BASE) {
   (async () => {
     try {
       const probe127 = await Promise.race([
@@ -150,6 +156,10 @@ export const api = {
     return data;
   },
   getUser: () => (getAuth() || {}).user || null,
+  deleteAccount: async () => {
+    const res = await fetch(`${getApiBase()}/auth/me`, { method: 'DELETE', headers: jsonHeaders() });
+    return await res.json();
+  },
   saveTrip: async (trip) => {
     const res = await fetch(`${getApiBase()}/trips`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify(trip) });
     return await res.json();

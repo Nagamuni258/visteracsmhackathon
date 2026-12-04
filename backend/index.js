@@ -30,6 +30,40 @@ app.post('/api/auth/otp/verify', (req, res) => {
   const out = otpAuth.verifyOtp(req.body && req.body.phone, req.body && req.body.code);
   res.status(out.status).json(out.body);
 });
+// Play policy: users must be able to delete their account and data in-app
+app.delete('/api/auth/me', async (req, res) => {
+  if (!req.user) return res.status(401).json({ success: false, message: 'Not signed in' });
+  const sub = req.user.sub;
+  try {
+    let trips = 0, pinsAnonymised = 0, votesRemoved = 0;
+    if (tripsCollection) {
+      trips = (await tripsCollection.deleteMany({ userId: sub })).deletedCount;
+    } else {
+      const before = memoryTrips.length;
+      memoryTrips = memoryTrips.filter(t => t.userId !== sub);
+      trips = before - memoryTrips.length;
+    }
+    if (hazardsCollection) {
+      pinsAnonymised = (await hazardsCollection.updateMany({ reporterId: sub }, { $set: { reporterId: 'deleted-user', reporterVerified: false } })).modifiedCount;
+      votesRemoved = (await hazardsCollection.updateMany({ voters: sub }, { $pull: { voters: sub } })).modifiedCount;
+    } else {
+      pins.forEach(p => {
+        if (p.reporterId === sub) { p.reporterId = 'deleted-user'; p.reporterVerified = false; pinsAnonymised++; }
+        if (Array.isArray(p.voters) && p.voters.includes(sub)) { p.voters = p.voters.filter(v => v !== sub); votesRemoved++; }
+      });
+    }
+    console.log(`🗑️ Account deleted (${sub}): ${trips} trips, ${pinsAnonymised} reports anonymised, ${votesRemoved} votes detached`);
+    res.json({ success: true, deleted: { trips, pinsAnonymised, votesRemoved } });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Public privacy policy (link this URL in the Play listing)
+app.get('/privacy', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'privacy.html'));
+});
+
 app.get('/api/auth/me', (req, res) => {
   if (!req.user) return res.status(401).json({ success: false, message: 'Not signed in' });
   res.json({ success: true, user: req.user });
@@ -481,15 +515,19 @@ app.post('/api/pins', otpAuth.requireUserIfEnabled, async (req, res) => {
       source = 'camera_citizen',
       photoUrl = null,
       imageUrl = null,
-      reporterId = 'citizen-cam-104',
+      reporterId = 'anonymous',
       description = '',
       address = '',
-      depthCm = 8.0,
-      civicStatus = 'pending_dispatch',
-      ward = 'Ward #104 GHMC West (Cyberabad)'
+      depthCm = null,
+      ward = null
     } = req.body;
+    const ALLOWED_TYPES = ['pothole', 'speed-breaker', 'metal-plate'];
+    const ALLOWED_SEVERITIES = ['Minor', 'Moderate', 'Severe', 'Critical'];
+    if (!ALLOWED_TYPES.includes(type)) return res.status(400).json({ success: false, message: 'Unknown hazard type' });
+    if (!ALLOWED_SEVERITIES.includes(severity)) return res.status(400).json({ success: false, message: 'Unknown severity' });
 
-    if (latitude === undefined || longitude === undefined) {
+    if (latitude === undefined || longitude === undefined ||
+        !(Math.abs(parseFloat(latitude)) <= 90) || !(Math.abs(parseFloat(longitude)) <= 180)) {
       return res.status(400).json({ success: false, message: 'Latitude and Longitude are required.' });
     }
 
@@ -533,7 +571,7 @@ app.post('/api/pins', otpAuth.requireUserIfEnabled, async (req, res) => {
       }
     }
 
-    const resolvedAddress = address || `Incident near [${latFloat.toFixed(4)}°, ${lngFloat.toFixed(4)}°], Hyderabad`;
+    const resolvedAddress = String(address || '').slice(0, 200) || `${latFloat.toFixed(5)}, ${lngFloat.toFixed(5)}`;
 
     const newPin = {
       type,
@@ -543,18 +581,18 @@ app.post('/api/pins', otpAuth.requireUserIfEnabled, async (req, res) => {
       longitude: lngFloat,
       speed: parseFloat(speed) || 0,
       source,
-      photoUrl: photoUrl || imageUrl || 'https://lh3.googleusercontent.com/aida-public/AB6AXuAY4bMyLpnCB9JFlYz__d3Nl_cXlNy66t7iPfrvaU7S6pFYB8dvHbBRibB2JS1EbmWGrnCAipgeqEvcfVFarWaaT_np-fs6qskRr7e1aIaMtnjth6x-mFcepnGVEfLkcLik7cWri8xFSGEKBPdhJytEE1hx_E-T7upZtHBspENIbSbQLMg64l71LKTN7nUxb26kYoovrC1w-wPdlW1aLLKIyB0-SkY92AhXztA-aVJX',
-      description: description || 'Citizen reported road hazard via camera viewfinder.',
+      photoUrl: photoUrl || imageUrl || null,
+      description: String(description || '').slice(0, 500),
       address: resolvedAddress,
-      depthCm: parseFloat(depthCm) || 8.5,
-      civicStatus,
-      ward,
+      depthCm: Number.isFinite(parseFloat(depthCm)) ? parseFloat(depthCm) : null,
+      civicStatus: 'pending',
+      ward: ward ? String(ward).slice(0, 100) : null,
       reporterId: req.user ? req.user.sub : reporterId,
       reporterVerified: !!req.user,
       photoHash,
       heading,
-      status: req.body.status || 'provisional',
-      confirmations: parseInt(req.body.confirmations) || (req.body.status === 'verified' ? 4 : 1),
+      status: req.user && req.user.role === 'admin' && req.body.status ? String(req.body.status) : 'provisional',
+      confirmations: 1,
       rejections: 0,
       reportCount: 1,
       createdAt: new Date().toISOString(),
@@ -635,7 +673,7 @@ app.post('/api/pins', otpAuth.requireUserIfEnabled, async (req, res) => {
 // ==========================================
 
 // PATCH /api/pins/:id/approve - Admin approves provisional pin
-app.patch('/api/pins/:id/approve', async (req, res) => {
+app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     let updateResult;
@@ -786,7 +824,7 @@ app.post('/api/pins/:id/feedback', otpAuth.requireUserIfEnabled, async (req, res
 // ==========================================
 
 // POST /api/notify - Send direct FCM notification test
-app.post('/api/notify', async (req, res) => {
+app.post('/api/notify', otpAuth.requireAdmin, async (req, res) => {
   try {
     const { title, body, topic, data } = req.body;
     if (!messaging) {
@@ -978,7 +1016,7 @@ app.get('/api/pins/:id/report', async (req, res) => {
 });
 
 // GET /api/pins/export/csv - Export CSV of all hazards
-app.get('/api/export/csv', async (req, res) => {
+app.get('/api/export/csv', otpAuth.requireAdmin, async (req, res) => {
   try {
     let list = pins;
     if (hazardsCollection) {
@@ -1012,7 +1050,7 @@ app.get('/api/export/csv', async (req, res) => {
 // ==========================================
 
 // POST /api/pins/:id/google-sheets - Sync a hazard pin & PDF report to Google Sheets
-app.post('/api/pins/:id/google-sheets', async (req, res) => {
+app.post('/api/pins/:id/google-sheets', otpAuth.requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     let pin = null;
@@ -1110,7 +1148,7 @@ app.post('/api/pins/:id/google-sheets', async (req, res) => {
 });
 
 // GET /api/google-sheets/records - Get all local cached Google Sheets records
-app.get('/api/google-sheets/records', (req, res) => {
+app.get('/api/google-sheets/records', otpAuth.requireAdmin, (req, res) => {
   try {
     const records = loadLocalSheetsRecords();
     res.json({
@@ -1125,7 +1163,7 @@ app.get('/api/google-sheets/records', (req, res) => {
 });
 
 // GET /api/google-sheets/template - Get Google Apps Script Webhook template for zero-friction setup
-app.get('/api/google-sheets/template', (req, res) => {
+app.get('/api/google-sheets/template', otpAuth.requireAdmin, (req, res) => {
   try {
     const script = getGoogleAppsScriptTemplate();
     res.json({
@@ -1148,7 +1186,7 @@ app.get('/api/google-sheets/template', (req, res) => {
 // ==========================================
 // 7. STATISTICS ENDPOINT
 // ==========================================
-app.get('/api/stats', async (req, res) => {
+app.get('/api/stats', otpAuth.requireAdmin, async (req, res) => {
   try {
     let stats = {
       total: 0,
@@ -1212,7 +1250,7 @@ app.get('/api/stats', async (req, res) => {
 // ==========================================
 // 8. AI HAZARD TRIAGE & DISPATCH RECOMMENDATIONS (FreeLLMAPI on port 3001)
 // ==========================================
-app.post('/api/pins/:id/ai-analyze', async (req, res) => {
+app.post('/api/pins/:id/ai-analyze', otpAuth.requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const pin = await findHazardDoc(id);
@@ -1275,7 +1313,7 @@ app.post('/api/pins/:id/ai-analyze', async (req, res) => {
 // ==========================================
 
 // GET /api/network-info - Returns host IP addresses and USB tethering connection info
-app.get('/api/network-info', (req, res) => {
+app.get('/api/network-info', (req, res, next) => (process.env.NODE_ENV === 'production' ? otpAuth.requireAdmin(req, res, next) : next()), (req, res) => {
   const os = require('os');
   const interfaces = os.networkInterfaces();
   const addresses = [];

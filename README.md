@@ -1,5 +1,7 @@
 # PotholeWatch
 
+> Release status and remaining work: see [PLAYSTORE_READINESS.md](PLAYSTORE_READINESS.md).
+
 Pothole‑Watch is a 36‑hour prototype to quickly detect and report road potholes using on‑device camera analysis, GPS logging, and cloud syncing.  The project is organized for instant demo and easy extension.
 
 ## Directory layout

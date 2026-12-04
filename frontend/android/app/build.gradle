@@ -1,5 +1,20 @@
 apply plugin: 'com.android.application'
 
+// Release signing: put these in android/keystore.properties (git-ignored):
+//   storeFile=/absolute/path/roadbump-upload.jks
+//   storePassword=...
+//   keyAlias=roadbump
+//   keyPassword=...
+def keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = [:]
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.eachLine { line ->
+        def i = line.indexOf('=')
+        if (i > 0 && !line.trim().startsWith('#')) keystoreProps[line.substring(0, i).trim()] = line.substring(i + 1).trim()
+    }
+}
+def hasReleaseKey = keystoreProps['storeFile'] != null
+
 android {
     namespace = "com.roadbump.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +22,9 @@ android {
         applicationId "com.roadbump.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // versionCode must increase on every Play upload
+        versionCode 2
+        versionName "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,10 +32,29 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
     buildTypes {
+        debug {
+            // Debug talks to a laptop backend over USB/LAN (plain HTTP)
+            manifestPlaceholders = [usesCleartextTraffic: "true"]
+        }
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            manifestPlaceholders = [usesCleartextTraffic: "false"]
+            // Without keystore.properties the release build is signed with the debug key
+            // so it can be installed for testing; Play uploads need the real upload key.
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
         }
     }
 }

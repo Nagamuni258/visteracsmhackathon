@@ -35,6 +35,7 @@ body {
 ::-webkit-scrollbar { display: none; }
 
 /* Tactile Claymorphism Standard Utilities */
+@layer components {
 .clay-card {
   background: #EEF2F7;
   border-radius: 1.75rem;
@@ -355,3 +356,19 @@ input[type=range].clay-slider::-webkit-slider-thumb:active {
   border: none !important;
 }
 
+
+
+
+}
+
+@keyframes rbflash { 0% { opacity: .85; } 100% { opacity: 0; } }
+
+@keyframes rbFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rbSlideDown { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+@keyframes rbBounceIn { 0% { opacity: 0; transform: scale(.94); } 60% { opacity: 1; transform: scale(1.02); } 100% { transform: none; } }
+.animate-fadeIn { animation: rbFadeIn .2s ease-out; }
+.animate-slideDown { animation: rbSlideDown .22s ease-out; }
+.animate-bounceIn { animation: rbBounceIn .3s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-fadeIn, .animate-slideDown, .animate-bounceIn, .animate-ping, .animate-bounce, .animate-pulse { animation: none !important; }
+}
