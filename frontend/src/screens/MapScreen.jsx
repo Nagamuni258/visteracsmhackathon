@@ -279,14 +279,16 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
 
   const distanceTo = p => (gpsLocation ? calculateDistanceMeters(gpsLocation.latitude, gpsLocation.longitude, p.latitude, p.longitude) : null);
 
-  const filteredPins = livePins.filter(pin => {
+  // Repaired hazards are gone from the road: keep them off the map
+  const activePins = livePins.filter(pin => pin.status !== 'resolved' && pin.civicStatus !== 'resolved');
+  const filteredPins = activePins.filter(pin => {
     if (activeFilter === 'verified') return pin.status === 'verified';
     if (activeFilter === 'critical') return pin.severity === 'Critical' || pin.severityLevel >= 4;
     if (activeFilter === 'unverified') return !['verified', 'flagged', 'faded'].includes(pin.status);
     if (activeFilter === 'speedbreakers') return pin.type === 'speed-breaker';
     return true;
   });
-  const counts = Object.fromEntries(FILTERS.map(f => [f.id, livePins.filter(pin => {
+  const counts = Object.fromEntries(FILTERS.map(f => [f.id, activePins.filter(pin => {
     if (f.id === 'verified') return pin.status === 'verified';
     if (f.id === 'critical') return pin.severity === 'Critical' || pin.severityLevel >= 4;
     if (f.id === 'unverified') return !['verified', 'flagged', 'faded'].includes(pin.status);

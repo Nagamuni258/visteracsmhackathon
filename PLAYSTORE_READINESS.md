@@ -16,7 +16,7 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 8 | Privacy policy screen + hosted policy URL | Required for location/camera/phone data | 🔧 page served at `/privacy`; 🧑 host it at a public URL and fill in contact email |
 | 9 | Protect admin endpoints (approve, notify, export, sheets, AI, stats, network-info) | Anyone could approve pins or export data | ✅ |
 | 10 | Civic (admin) screen only for admin accounts | Citizens should not see the municipal console | ✅ tab and screen hidden unless signed in as an `ADMIN_PHONES` number |
-| 11 | Remove fake data: Report screen (forced "verified", 6 confirmations, Ward #104, stock photo), Civic seed data, HUD/Sensor demo values, "Synced to Phone 2 & Google Sheets" toasts | App must not show invented data | 🔧 Report, Map, HUD radar, auto-reports, toasts and alerts fixed; Civic (admin-only) and Sensor screens still contain demo content |
+| 11 | Remove fake data: Report screen (forced "verified", 6 confirmations, Ward #104, stock photo), Civic seed data, HUD/Sensor demo values, "Synced to Phone 2 & Google Sheets" toasts | App must not show invented data | ✅ all screens use real data; Civic rebuilt as an admin console (approve, dispatched/repaired/rejected, honest AI triage, CSV); Sensor rebuilt as a live sensor check |
 | 12 | Replace fake "Emergency broadcast" button | It claims to alert units but sends nothing | ✅ |
 | 13 | Hide USB-tether / host override behind a developer setting | Debug tool in user UI | ✅ |
 

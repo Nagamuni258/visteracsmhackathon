@@ -332,7 +332,7 @@ function headingDiff(a, b) {
 // Same hazard = same type, within 50m, and (when both are known) travelling
 // in the same direction (< 45 deg) so opposite-lane hazards stay separate.
 async function findNearbyDuplicate(type, lat, lng, heading = null) {
-  const live = p => p.type === type && !['flagged', 'faded'].includes(p.status) &&
+  const live = p => p.type === type && !['flagged', 'faded', 'resolved'].includes(p.status) &&
     distanceMeters(lat, lng, p.latitude, p.longitude) <= DUPLICATE_RADIUS_M &&
     (heading == null || p.heading == null || headingDiff(heading, p.heading) < 45);
   if (hazardsCollection) {
@@ -690,9 +690,10 @@ app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
           $set: {
             status: 'verified',
             civicStatus: 'dispatched',
-            updatedAt: new Date().toISOString()
-          },
-          $inc: { confirmations: 2 }
+            updatedAt: new Date().toISOString(),
+            approvedBy: req.user ? req.user.sub : 'admin-key',
+            approvedAt: new Date().toISOString()
+          }
         }
       );
       const updatedDoc = await hazardsCollection.findOne({ _id: doc._id });
@@ -702,7 +703,8 @@ app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
       if (index === -1) return res.status(404).json({ success: false, message: 'Pin not found' });
       pins[index].status = 'verified';
       pins[index].civicStatus = 'dispatched';
-      pins[index].confirmations = (pins[index].confirmations || 1) + 2;
+      pins[index].approvedBy = req.user ? req.user.sub : 'admin-key';
+      pins[index].approvedAt = new Date().toISOString();
       pins[index].updatedAt = new Date().toISOString();
       updatedPin = pins[index];
     }
@@ -1252,57 +1254,67 @@ app.get('/api/stats', otpAuth.requireAdmin, async (req, res) => {
 // ==========================================
 app.post('/api/pins/:id/ai-analyze', otpAuth.requireAdmin, async (req, res) => {
   try {
-    const { id } = req.params;
-    const pin = await findHazardDoc(id);
-    if (!pin) {
-      return res.status(404).json({ success: false, message: 'Pin not found' });
-    }
+    const pin = await findHazardDoc(req.params.id);
+    if (!pin) return res.status(404).json({ success: false, message: 'Pin not found' });
 
-    let aiResponse = null;
+    // Any OpenAI-compatible chat endpoint (LLM_API_URL, LLM_API_KEY, LLM_MODEL)
+    const url = process.env.LLM_API_URL || 'http://127.0.0.1:3001/v1/chat/completions';
+    let analysis = null;
     try {
-      // Connect to local FreeLLMAPI proxy if available
-      const llmRes = await fetch('http://127.0.0.1:3001/v1/chat/completions', {
+      const llmRes = await fetch(url, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer test'
-        },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.LLM_API_KEY || ''}` },
+        signal: AbortSignal.timeout(15000),
         body: JSON.stringify({
-          model: 'gpt-3.5-turbo',
+          model: process.env.LLM_MODEL || 'gpt-4o-mini',
+          max_tokens: 200,
           messages: [
-            {
-              role: 'system',
-              content: 'You are the GHMC (Greater Hyderabad Municipal Corporation) RoadBump Civic AI Dispatcher for Hyderabad/Cyberabad. Output a concise 3-bullet triage plan: 1) Risk Rating, 2) Repair Allocation (e.g. GHMC Rapid Asphalt Patch Unit #4 / Cyberabad Zone), 3) Triage SLA.'
-            },
-            {
-              role: 'user',
-              content: `Hazard: Type=${pin.type}, Severity=${pin.severity}, GPS=[${pin.latitude}, ${pin.longitude}], Speed=${pin.speed || 0} km/h, Source=${pin.source}.`
-            }
-          ],
-          max_tokens: 150
+            { role: 'system', content: 'You help a municipal road department triage citizen hazard reports. Reply with exactly 3 short bullet points: risk to road users, suggested repair type, suggested urgency. Use only the facts given; do not invent crew names, ward numbers or deadlines.' },
+            { role: 'user', content: `Type: ${pin.type}. Severity reported: ${pin.severity}. Community confirmations: ${pin.confirmations || 0}, disputes: ${pin.rejections || 0}. Reports merged: ${pin.reportCount || 1}. Source: ${pin.source}. Note: ${pin.description || 'none'}.` }
+          ]
         })
       });
-
       if (llmRes.ok) {
         const data = await llmRes.json();
-        aiResponse = data.choices?.[0]?.message?.content;
+        analysis = data.choices?.[0]?.message?.content || null;
       }
-    } catch (llmErr) {
-      // FreeLLMAPI offline or auth error, fallback gracefully
-    }
+    } catch (_) { /* unreachable or timed out */ }
 
-    if (!aiResponse) {
-      const isCritical = pin.severity === 'Critical' || pin.severity === 'Severe';
-      aiResponse = `• Risk Rating: ${isCritical ? 'High Threat (Level A - Accident Risk)' : 'Moderate Degradation (Level B)'}\n• Repair Crew: ${pin.type === 'pothole' ? 'GHMC Rapid Asphalt Patch Unit #4 (QuickColdMix / Cyberabad)' : pin.type === 'speed-breaker' ? 'GHMC Thermoplastic Striping & Ramp Smoothing Unit' : 'GHMC Public Works Heavy Metal Fastener Crew'}\n• Triage SLA: ${isCritical ? 'Urgent Repair within 4 Hours' : 'Scheduled Maintenance within 24 Hours'}`;
+    if (!analysis) {
+      return res.status(503).json({ success: false, message: 'AI triage is not available right now. Configure LLM_API_URL on the server.' });
     }
+    res.json({ success: true, hazardId: String(pin.id || pin._id), analysis });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
 
-    res.json({
-      success: true,
-      hazardId: pin.id || pin._id,
-      analysis: aiResponse,
-      recommendedTeam: pin.type === 'pothole' ? 'GHMC Asphalt Unit #4' : 'Cyberabad Traffic Engineering Crew',
-      priorityTier: pin.severity === 'Critical' ? 'P1-URGENT' : 'P2-STANDARD'
-    });
+// Admin workflow: dispatched -> resolved (repaired), or rejected (not a real hazard)
+app.patch('/api/pins/:id/civic', otpAuth.requireAdmin, async (req, res) => {
+  const { civicStatus, note } = req.body || {};
+  const allowed = { pending: null, dispatched: 'verified', resolved: 'resolved', rejected: 'flagged' };
+  if (!(civicStatus in allowed)) return res.status(400).json({ success: false, message: 'civicStatus must be pending, dispatched, resolved or rejected' });
+  try {
+    const doc = await findHazardDoc(req.params.id);
+    if (!doc) return res.status(404).json({ success: false, message: 'Pin not found' });
+    const update = {
+      civicStatus,
+      civicNote: note ? String(note).slice(0, 500) : (doc.civicNote || null),
+      civicUpdatedAt: new Date().toISOString(),
+      civicUpdatedBy: req.user ? req.user.sub : 'admin-key',
+      updatedAt: new Date().toISOString()
+    };
+    if (allowed[civicStatus]) update.status = allowed[civicStatus];
+    let updated;
+    if (hazardsCollection) {
+      await hazardsCollection.updateOne({ _id: doc._id }, { $set: update });
+      updated = toPinDoc(await hazardsCollection.findOne({ _id: doc._id }));
+    } else {
+      Object.assign(doc, update);
+      updated = doc;
+    }
+    broadcastEvent('hazard_status_changed', { pin: updated });
+    res.json({ success: true, data: updated });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
