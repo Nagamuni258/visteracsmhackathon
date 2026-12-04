@@ -150,6 +150,14 @@ export default function App() {
     };
     window.addEventListener('roadbump:flash', onFlash);
 
+    const onIgnored = (e) => {
+      const d = e.detail || {};
+      showToast(d.gpsFix
+        ? `Bump felt but not reported: ${Math.round(d.speed)} km/h is below the ${d.gate} km/h auto-report speed. Use TAP to report manually.`
+        : 'Bump felt but not reported: waiting for GPS speed. Use TAP to report manually.');
+    };
+    window.addEventListener('roadbump:detectionIgnored', onIgnored);
+
     const onQueueFlushed = (e) => showToast(`📶 Back online — synced ${e.detail.sent} offline report(s)`);
     const onOffline = () => showToast('📴 Offline — new reports will be saved and synced later');
     window.addEventListener('roadbump:queueFlushed', onQueueFlushed);
@@ -158,6 +166,7 @@ export default function App() {
     return () => {
       window.removeEventListener('roadbump:autoHazardDetected', onAutoHazard);
       window.removeEventListener('roadbump:flash', onFlash);
+      window.removeEventListener('roadbump:detectionIgnored', onIgnored);
       window.removeEventListener('roadbump:queueFlushed', onQueueFlushed);
       window.removeEventListener('offline', onOffline);
       if (unsubscribeEvents) unsubscribeEvents();

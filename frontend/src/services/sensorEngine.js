@@ -47,7 +47,7 @@ class SensorEngine {
       thresholdG: 0.35,      // RMS (g) that wakes the ML classifier on a 0.5s window
       minConfidence: 0.6,    // below this the ML result is ignored
       minWindowMs: 40,       // Minimum duration
-      speedGateKmH: 0.0,     // Speed gate kept to 0
+      speedGateKmH: 10.0,    // automatic reports only while moving at least this fast (GPS)
       highPassAlpha: 0.85,   // High-pass filter coefficient for gravity reject
       shakeThreshold: 4.5,   // Sensitive hand shake trigger (m/s²)
       shakeThresholdG: 0.35, // deviation from 1G needed on 3 consecutive samples
@@ -201,7 +201,7 @@ class SensorEngine {
         this.lastShakeTime = now;
         this.shakeStreak = 0;
         console.log(`📱 Physical Phone Shake Detected! Deviation: ${shakeScore.toFixed(2)}G`);
-        this.triggerShakeHazard(Math.max(1.05, 1.0 + shakeScore * 1.5));
+        if (this.passesSpeedGate('shake')) this.triggerShakeHazard(Math.max(1.05, 1.0 + shakeScore * 1.5));
       }
 
       // Feed into DSP for live oscilloscope animation
@@ -210,6 +210,21 @@ class SensorEngine {
       const z = (acc && acc.z !== null) ? acc.z : gz;
       this.processRawSample(x, y, z);
     }, { passive: true });
+  }
+
+  // Automatic detections only count while travelling; handling the phone at a
+  // desk or in your hand must not file reports. The HUD's TAP button bypasses this.
+  passesSpeedGate(kind) {
+    const gate = this.config.speedGateKmH || 0;
+    if (gate <= 0 || (this.state.gpsFix && this.state.speed >= gate)) return true;
+    const now = Date.now();
+    if (!this.lastGateNotice || now - this.lastGateNotice > 8000) {
+      this.lastGateNotice = now;
+      window.dispatchEvent(new CustomEvent('roadbump:detectionIgnored', {
+        detail: { kind, speed: this.state.speed, gate, gpsFix: this.state.gpsFix }
+      }));
+    }
+    return false;
   }
 
   // Handle phone shake hazard registration
@@ -279,7 +294,8 @@ class SensorEngine {
 
     // Check Trigger: RMS threshold if configured (otherwise shake listener handles trigger)
     const now = Date.now();
-    if (this.config.thresholdG > 0 && rms >= this.config.thresholdG && (now - this.lastTriggerTime > 1500)) {
+    if (this.config.thresholdG > 0 && rms >= this.config.thresholdG && (now - this.lastTriggerTime > 1500) &&
+        this.passesSpeedGate('vibration')) {
       this.runMlInference(this.waveformBuffer, Math.max(1.0, rms));
     }
 
@@ -532,8 +548,8 @@ class SensorEngine {
         description: `Automated 1.0G Telemetry Spike: ${gVal.toFixed(2)}G vertical impact registered.`,
         address: `Live Impact Corridor [${lat.toFixed(4)}°, ${lng.toFixed(4)}°], Cyber Towers Junction, Hyderabad`,
         photoUrl: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAY4bMyLpnCB9JFlYz__d3Nl_cXlNy66t7iPfrvaU7S6pFYB8dvHbBRibB2JS1EbmWGrnCAipgeqEvcfVFarWaaT_np-fs6qskRr7e1aIaMtnjth6x-mFcepnGVEfLkcLik7cWri8xFSGEKBPdhJytEE1hx_E-T7upZtHBspENIbSbQLMg64l71LKTN7nUxb26kYoovrC1w-wPdlW1aLLKIyB0-SkY92AhXztA-aVJX',
-        status: 'verified',
-        confirmations: 5
+        status: 'provisional', // community votes decide (3 confirms -> verified)
+        confirmations: 1
       };
 
       const res = await api.createPin(payload);
