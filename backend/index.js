@@ -130,55 +130,79 @@ try {
 // Connect to MongoDB on startup
 connectToMongo().catch(() => {
   console.log('⚠️ Continuing with in-memory store only.');
-});
+}).finally(() => startExpirationCron());
 
 // ==========================================
 // CRON JOB: Auto-expire unverified pins after 7 days
 // ==========================================
-function startExpirationCron() {
-  // Run every day at 02:00 AM server time
-  cron.schedule('0 2 * * *', async () => {
-    console.log('🕒 Running expiration cron job for unverified pins...');
-    try {
-      const cutoff = new Date();
-      cutoff.setDate(cutoff.getDate() - 7); // 7 days ago
-      const cutoffISO = cutoff.toISOString();
+const UNVERIFIED_STATES = ['provisional', 'pending', 'unverified'];
+const PIN_TTL_DAYS = 7;
 
-      let expiredCount = 0;
-      if (hazardsCollection) {
-        const result = await hazardsCollection.updateMany(
-          {
-            status: { $in: ['provisional', 'pending'] }, // only unverified states
-            createdAt: { $lt: cutoffISO }
-          },
-          { $set: { status: 'faded', updatedAt: new Date().toISOString() } }
-        );
-        expiredCount = result.modifiedCount;
-        console.log(`🕒 Expired ${expiredCount} unverified pins older than 7 days`);
-      } else {
-        // in-memory fallback
-        const beforeCount = pins.length;
-        pins = pins.map(pin => {
-          if (pin.status === 'provisional' || pin.status === 'pending') {
-            const pinDate = new Date(pin.createdAt);
-            if (pinDate < cutoff) {
-              return { ...pin, status: 'faded', updatedAt: new Date().toISOString() };
-            }
-          }
-          return pin;
-        });
-        const afterCount = pins.length;
-        expiredCount = beforeCount - pins.filter(p => p.status === 'faded').length;
-        console.log(`🕒 Expired ${expiredCount} unverified pins (in-memory) older than 7 days`);
-      }
-    } catch (err) {
-      console.error('❌ Error in expiration cron job:', err);
+async function expireStalePins() {
+  const cutoff = new Date(Date.now() - PIN_TTL_DAYS * 24 * 60 * 60 * 1000);
+  const now = new Date().toISOString();
+  let expiredCount = 0;
+  try {
+    if (hazardsCollection) {
+      const result = await hazardsCollection.updateMany(
+        { status: { $in: UNVERIFIED_STATES }, createdAt: { $lt: cutoff.toISOString() } },
+        { $set: { status: 'faded', updatedAt: now } }
+      );
+      expiredCount = result.modifiedCount;
+    } else {
+      pins = pins.map(pin => {
+        if (UNVERIFIED_STATES.includes(pin.status) && new Date(pin.createdAt) < cutoff) {
+          expiredCount += 1;
+          return { ...pin, status: 'faded', updatedAt: now };
+        }
+        return pin;
+      });
     }
-  }, {
-    timezone: 'America/New_York' // adjust as needed; leave default for system timezone
-  });
-  console.log('⏰ Expiration cron job scheduled (daily at 02:00)');
+    if (expiredCount) {
+      console.log(`🕒 Faded ${expiredCount} unverified pins older than ${PIN_TTL_DAYS} days`);
+      broadcastEvent('pins_expired', { count: expiredCount });
+    }
+  } catch (err) {
+    console.error('❌ Error in expiration job:', err);
+  }
+  return expiredCount;
 }
+
+let expirationCronStarted = false;
+function startExpirationCron() {
+  if (expirationCronStarted) return;
+  expirationCronStarted = true;
+  expireStalePins();
+  cron.schedule('0 * * * *', expireStalePins); // hourly
+  console.log('⏰ Expiration job scheduled (hourly)');
+}
+
+// Geo helpers
+function distanceMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = d => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+const DUPLICATE_RADIUS_M = 50;
+async function findNearbyDuplicate(type, lat, lng) {
+  const live = p => p.type === type && !['flagged', 'faded'].includes(p.status) &&
+    distanceMeters(lat, lng, p.latitude, p.longitude) <= DUPLICATE_RADIUS_M;
+  if (hazardsCollection) {
+    const d = 0.0006; // ~65m bounding box, refined by haversine below
+    const candidates = await hazardsCollection.find({
+      type,
+      latitude: { $gte: lat - d, $lte: lat + d },
+      longitude: { $gte: lng - d, $lte: lng + d }
+    }).toArray();
+    return candidates.find(live) || null;
+  }
+  return pins.find(live) || null;
+}
+
 
 // ==========================================
 // 1. HEALTH & ROOT CHECK
@@ -361,6 +385,25 @@ app.post('/api/pins', async (req, res) => {
 
     const latFloat = parseFloat(latitude);
     const lngFloat = parseFloat(longitude);
+    // Merge reports of the same hazard within 50m instead of creating a duplicate pin
+    if (!req.body.allowDuplicate) {
+      const dup = await findNearbyDuplicate(type, latFloat, lngFloat);
+      if (dup) {
+        const now = new Date().toISOString();
+        let mergedPin;
+        if (hazardsCollection) {
+          await hazardsCollection.updateOne({ _id: dup._id }, { $inc: { reportCount: 1 }, $set: { updatedAt: now } });
+          mergedPin = toPinDoc(await hazardsCollection.findOne({ _id: dup._id }));
+        } else {
+          dup.reportCount = (dup.reportCount || 1) + 1;
+          dup.updatedAt = now;
+          mergedPin = dup;
+        }
+        broadcastEvent('hazard_status_changed', { pin: mergedPin });
+        return res.status(200).json({ success: true, merged: true, message: 'Merged with existing hazard within 50m', data: mergedPin });
+      }
+    }
+
     const resolvedAddress = address || `Incident near [${latFloat.toFixed(4)}°, ${lngFloat.toFixed(4)}°], Hyderabad`;
 
     const newPin = {
@@ -532,7 +575,7 @@ app.patch('/api/pins/:id/approve', async (req, res) => {
 app.post('/api/pins/:id/feedback', async (req, res) => {
   try {
     const { id } = req.params;
-    const { vote } = req.body; // 'confirm' (thumbs up) or 'reject' (thumbs down)
+    const { vote, deviceId } = req.body; // 'confirm' (thumbs up) or 'reject' (thumbs down)
 
     if (!['confirm', 'reject'].includes(vote)) {
       return res.status(400).json({ success: false, message: 'Vote must be "confirm" or "reject"' });
@@ -550,6 +593,9 @@ app.post('/api/pins/:id/feedback', async (req, res) => {
     if (hazardsCollection) {
       const pinDoc = await findHazardDoc(id);
       if (!pinDoc) return res.status(404).json({ success: false, message: 'Pin not found' });
+      if (deviceId && (pinDoc.voters || []).includes(deviceId)) {
+        return res.status(409).json({ success: false, message: 'This device already voted on this hazard', data: toPinDoc(pinDoc) });
+      }
 
       const confirmations = (pinDoc.confirmations || 0) + (vote === 'confirm' ? 1 : 0);
       const rejections = (pinDoc.rejections || 0) + (vote === 'reject' ? 1 : 0);
@@ -563,7 +609,10 @@ app.post('/api/pins/:id/feedback', async (req, res) => {
 
       await hazardsCollection.updateOne(
         { _id: pinDoc._id },
-        { $set: { confirmations, rejections, status, updatedAt: new Date().toISOString() } }
+        {
+          $set: { confirmations, rejections, status, updatedAt: new Date().toISOString() },
+          ...(deviceId ? { $addToSet: { voters: deviceId } } : {})
+        }
       );
 
       const doc = await hazardsCollection.findOne({ _id: pinDoc._id });
@@ -571,6 +620,10 @@ app.post('/api/pins/:id/feedback', async (req, res) => {
     } else {
       const index = pins.findIndex(p => p.id === id);
       if (index === -1) return res.status(404).json({ success: false, message: 'Pin not found' });
+      if (deviceId && (pins[index].voters || []).includes(deviceId)) {
+        return res.status(409).json({ success: false, message: 'This device already voted on this hazard', data: pins[index] });
+      }
+      if (deviceId) pins[index].voters = [...(pins[index].voters || []), deviceId];
 
       if (vote === 'confirm') pins[index].confirmations += 1;
       if (vote === 'reject') pins[index].rejections += 1;
@@ -581,6 +634,9 @@ app.post('/api/pins/:id/feedback', async (req, res) => {
       pins[index].updatedAt = new Date().toISOString();
       updatedPin = pins[index];
     }
+
+    // Tell every connected client about the new counts / status
+    broadcastEvent('hazard_status_changed', { pin: updatedPin });
 
     res.json({
       success: true,
