@@ -40,8 +40,74 @@ if (typeof window !== 'undefined') {
   })();
 }
 
+// Stable per-install id so the backend can enforce one vote per device
+export const getDeviceId = () => {
+  try {
+    let id = localStorage.getItem('roadbump_device_id');
+    if (!id) {
+      id = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      localStorage.setItem('roadbump_device_id', id);
+    }
+    return id;
+  } catch {
+    return 'dev-anonymous';
+  }
+};
+
+// ---- Offline report queue (localStorage) ----
+const QUEUE_KEY = 'roadbump_offline_queue';
+const readQueue = () => {
+  try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch { return []; }
+};
+const writeQueue = (q) => {
+  try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); } catch { /* storage full */ }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('roadbump:queueChanged', { detail: { size: q.length } }));
+  }
+};
+
+const postPin = async (pinData) => {
+  const res = await fetch(`${getApiBase()}/pins`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(pinData)
+  });
+  return await res.json();
+};
+
+let flushing = false;
+export const flushOfflineQueue = async () => {
+  if (flushing) return 0;
+  const queue = readQueue();
+  if (!queue.length) return 0;
+  flushing = true;
+  let sent = 0;
+  const remaining = [];
+  for (const item of queue) {
+    try {
+      await postPin(item);
+      sent += 1;
+    } catch {
+      remaining.push(item);
+    }
+  }
+  writeQueue(remaining);
+  flushing = false;
+  if (sent && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('roadbump:queueFlushed', { detail: { sent } }));
+  }
+  return sent;
+};
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => { flushOfflineQueue(); });
+  setInterval(() => { if (navigator.onLine !== false) flushOfflineQueue(); }, 30000);
+}
+
 export const api = {
   getBaseUrl: getApiBase,
+  getOfflineQueueSize: () => readQueue().length,
+  flushOfflineQueue,
   
   setCustomHost: (host) => {
     if (host) {
@@ -86,13 +152,20 @@ export const api = {
     }
   },
 
+  // Sends the report; if the network is down it is queued and retried automatically
   createPin: async (pinData) => {
-    const res = await fetch(`${getApiBase()}/pins`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(pinData)
-    });
-    return await res.json();
+    const payload = { deviceId: getDeviceId(), clientCreatedAt: new Date().toISOString(), ...pinData };
+    try {
+      return await postPin(payload);
+    } catch {
+      writeQueue([...readQueue(), payload]);
+      return {
+        success: true,
+        queued: true,
+        message: 'Offline: report saved and will sync when connection returns',
+        data: { ...payload, id: `local-${Date.now()}`, status: 'queued', confirmations: 1, rejections: 0 }
+      };
+    }
   },
 
   approvePin: async (id) => {
@@ -106,7 +179,7 @@ export const api = {
     const res = await fetch(`${getApiBase()}/pins/${id}/feedback`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ vote })
+      body: JSON.stringify({ vote, deviceId: getDeviceId() })
     });
     return await res.json();
   },
@@ -211,6 +284,14 @@ export const api = {
           try {
             const data = JSON.parse(e.data);
             if (onEvent) onEvent({ type: 'hazard_detected', ...data });
+          } catch (_) {}
+        });
+
+        eventSource.addEventListener('hazard_status_changed', (e) => {
+          if (isClosed) return;
+          try {
+            const data = JSON.parse(e.data);
+            if (onEvent) onEvent({ type: 'hazard_status_changed', ...data });
           } catch (_) {}
         });
 

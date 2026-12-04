@@ -72,6 +72,11 @@ export default function App() {
         showToast(`⚡ PEER HAZARD DETECTED: ${pin.type?.toUpperCase()} (${impact.gForce || '1.05G'}) — Map Updated!`);
       }
 
+      if (event.type === 'hazard_status_changed' && event.pin) {
+        if (event.pin.status === 'verified') showToast(`✅ Community verified a ${event.pin.type} (${event.pin.confirmations} confirmations)`);
+        if (event.pin.status === 'flagged') showToast(`🚩 Community flagged a ${event.pin.type} as disputed`);
+      }
+
       if (event.type === 'hazard_approved' && event.pin) {
         showToast(`✅ Live hazard verified by community: [${event.pin.type}]`);
       }
@@ -86,8 +91,25 @@ export default function App() {
     };
     window.addEventListener('roadbump:autoHazardDetected', onAutoHazard);
 
+    // Screen flash: always in quiet hours (sound is muted), otherwise when Night Flash is on
+    const onFlash = (e) => {
+      if (e.detail?.reason === 'quiet-hours' || nightFlashActiveRef.current) {
+        setEmergencyAlertActive(true);
+        setTimeout(() => setEmergencyAlertActive(false), 1500);
+      }
+    };
+    window.addEventListener('roadbump:flash', onFlash);
+
+    const onQueueFlushed = (e) => showToast(`📶 Back online — synced ${e.detail.sent} offline report(s)`);
+    const onOffline = () => showToast('📴 Offline — new reports will be saved and synced later');
+    window.addEventListener('roadbump:queueFlushed', onQueueFlushed);
+    window.addEventListener('offline', onOffline);
+
     return () => {
       window.removeEventListener('roadbump:autoHazardDetected', onAutoHazard);
+      window.removeEventListener('roadbump:flash', onFlash);
+      window.removeEventListener('roadbump:queueFlushed', onQueueFlushed);
+      window.removeEventListener('offline', onOffline);
       if (unsubscribeEvents) unsubscribeEvents();
     };
   }, [showToast]);

@@ -189,8 +189,9 @@ export default function HudScreen({ onNavigateMap }) {
 
   // 5. Find Nearest Pothole from Database or Default 20m Ahead
   const nearestHazard = useMemo(() => {
-    if (pins && pins.length > 0) {
-      const withDistance = pins.map(pin => {
+    const livePins = (pins || []).filter(p => !['flagged', 'faded'].includes(p.status));
+    if (livePins.length > 0) {
+      const withDistance = livePins.map(pin => {
         const dist = calculateDistanceMeters(
           userLocation.latitude,
           userLocation.longitude,
@@ -265,16 +266,35 @@ export default function HudScreen({ onNavigateMap }) {
     return () => clearInterval(walkInterval);
   }, [simulationActive]);
 
-  // 8. Automatic Proximity Alarm Trigger (Runs alarm when approaching <= 10m)
+  // 8a. Early heads-up within 200m: voice + severity haptics + flash (once per hazard)
+  const announcedRef = useRef(new Set());
+  useEffect(() => {
+    if (!alarmArmed || !nearestHazard) return;
+    const key = String(nearestHazard.id || nearestHazard._id);
+    if (currentDistanceMeters <= 200 && currentDistanceMeters > 10 && !announcedRef.current.has(key)) {
+      announcedRef.current.add(key);
+      sensorEngine.speakAlert(nearestHazard.type, currentDistanceMeters);
+      sensorEngine.vibrateForSeverity(nearestHazard.severityLevel || 3);
+      window.dispatchEvent(new CustomEvent('roadbump:flash', { detail: { reason: 'proximity', pin: nearestHazard } }));
+    }
+    if (currentDistanceMeters > 250) announcedRef.current.delete(key);
+  }, [currentDistanceMeters, nearestHazard, alarmArmed]);
+
+  // 8b. Automatic Proximity Alarm Trigger (Runs alarm when approaching <= 10m)
   useEffect(() => {
     if (!alarmArmed) return;
 
     const now = Date.now();
     if (currentDistanceMeters <= 10 && now - lastAlertTimeRef.current > 1800) {
       lastAlertTimeRef.current = now;
-      triggerAlarmTone(currentDistanceMeters);
+      if (sensorEngine.isQuietHours()) {
+        sensorEngine.vibrateForSeverity(nearestHazard?.severityLevel || 4);
+        window.dispatchEvent(new CustomEvent('roadbump:flash', { detail: { reason: 'quiet-hours' } }));
+      } else {
+        triggerAlarmTone(currentDistanceMeters);
+      }
     }
-  }, [currentDistanceMeters, alarmArmed]);
+  }, [currentDistanceMeters, alarmArmed, nearestHazard]);
 
   // Calculate arc angle for SVG dial
   const ratio = Math.min(1, Math.max(0, gForce / 3.0));

@@ -188,7 +188,7 @@ function createPopupContent(pin) {
         <span style="background:${sevColor}; color:#fff; font-size:10px; font-weight:700; padding:2px 8px; border-radius:9999px;">${pin.severity || 'Moderate'}</span>
       </div>
       <div style="font-size: 11px; margin-bottom: 3px; color: #475569;">
-        <strong>Status:</strong> <span style="font-weight:700; color:${pin.status === 'verified' ? '#10b981' : '#f59e0b'}; text-transform:uppercase;">${pin.status || 'unverified'}</span>
+        <strong>Status:</strong> <span style="font-weight:700; color:${pin.status === 'verified' ? '#10b981' : pin.status === 'flagged' ? '#ef4444' : pin.status === 'faded' ? '#9ca3af' : '#f59e0b'}; text-transform:uppercase;">${pin.status || 'unverified'}</span>
       </div>
       <div style="font-size: 11px; margin-bottom: 3px; color: #475569;">
         <strong>Confirmations:</strong> <span style="font-weight:700; color:#10b981;">${pin.confirmations || 0}</span> | <strong>Disputed:</strong> <span style="font-weight:700; color:#ef4444;">${pin.rejections || 0}</span>
@@ -209,17 +209,22 @@ function createGoogleTeardropIcon(pin, isSelected) {
   const isCritical = pin.severity === 'Critical' || pin.severityLevel >= 5;
   const isSpeedBreaker = pin.type === 'speed-breaker';
   const isMetalPlate = pin.type === 'metal-plate';
-  const pinColor = isCritical ? '#EA4335' : isSpeedBreaker ? '#FBBC04' : isMetalPlate ? '#4285F4' : '#EA4335';
+  const isFaded = pin.status === 'faded';
+  const isFlagged = pin.status === 'flagged';
+  const isVerified = pin.status === 'verified';
+  const pinColor = isFaded ? '#9AA0A6' : isCritical ? '#EA4335' : isSpeedBreaker ? '#FBBC04' : isMetalPlate ? '#4285F4' : '#EA4335';
+  const statusBadge = isVerified ? '✓' : isFlagged ? '⚑' : isFaded ? '…' : '';
   const iconSymbol = isSpeedBreaker ? 'speed' : isMetalPlate ? 'shield' : 'warning';
   const label = (pin?.address ? String(pin.address).split(',')[0].replace('Incident at ', '') : pin?.type) || 'Hazard';
 
   return L.divIcon({
     className: 'custom-leaflet-gpin',
     html: `
-      <div style="display:flex;flex-direction:column;align-items:center;cursor:pointer;transform:translate(-50%,-100%);">
+      <div style="display:flex;flex-direction:column;align-items:center;cursor:pointer;transform:translate(-50%,-100%);opacity:${isFaded ? 0.45 : 1};">
         <div style="background:${isSelected ? '#202124' : '#ffffff'};color:${isSelected ? '#ffffff' : '#202124'};padding:2px 8px;border-radius:12px;font-size:10px;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,0.25);margin-bottom:2px;white-space:nowrap;border:1px solid #e2e8f0;display:flex;align-items:center;gap:4px;">
           <span style="width:6px;height:6px;border-radius:50%;background:${pinColor};display:inline-block;"></span>
-          <span style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${label}</span>
+          <span style="max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${isFlagged ? 'text-decoration:line-through;' : ''}">${label}</span>
+          ${statusBadge ? `<span style="font-weight:800;color:${isVerified ? '#10b981' : isFlagged ? '#ef4444' : '#9aa0a6'};">${statusBadge}</span>` : ''}
         </div>
         <div style="position:relative;width:30px;height:38px;">
           <svg width="30" height="38" viewBox="0 0 24 32" style="filter:drop-shadow(0 3px 4px rgba(0,0,0,0.3));">
@@ -705,10 +710,17 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
     onToast(type === 'up' ? '👍 Upvoted hazard (+1)' : '👎 Disputed hazard (-1)');
 
     try {
-      if (type === 'up') {
-        await api.verifyPin(hazardId);
-      } else {
-        await api.rejectPin(hazardId);
+      const res = await api.submitFeedback(hazardId, type === 'up' ? 'confirm' : 'reject');
+      if (res && !res.success && res.message) onToast(res.message);
+      const serverPin = res && res.data ? res.data : null;
+      if (serverPin) {
+        const sameId = p => String(p.id || p._id) === String(hazardId);
+        setLivePins(prev => prev.map(p => (sameId(p) ? { ...p, ...serverPin } : p)));
+        setSelectedHazard(prev => (prev && sameId(prev) ? { ...prev, ...serverPin } : prev));
+        if (serverPin.status !== selectedHazard.status) {
+          if (serverPin.status === 'verified') onToast('✅ 3 confirmations — hazard is now VERIFIED');
+          if (serverPin.status === 'flagged') onToast('🚩 2 disputes — hazard is now FLAGGED');
+        }
       }
       fetchPinsAjax(false);
     } catch (e) {

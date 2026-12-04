@@ -305,8 +305,52 @@ class SensorEngine {
     }
   }
 
+  // Quiet hours: 22:00-05:00 local time (or forced on via config.quietHours)
+  isQuietHours(date = new Date()) {
+    if (this.config.quietHours) return true;
+    const h = date.getHours();
+    return h >= 22 || h < 5;
+  }
+
+  // Distinct vibration pattern per severity: 1 Minor, 2 Moderate, 3 Severe, 4+ Critical
+  vibrateForSeverity(level = 3) {
+    if (typeof navigator === 'undefined' || !navigator.vibrate) return;
+    const patterns = {
+      1: [80],
+      2: [120, 80, 120],
+      3: [200, 100, 200, 100, 200],
+      4: [400, 100, 400, 100, 400, 100, 400]
+    };
+    const lvl = Math.max(1, Math.min(4, Math.round(level) || 3));
+    try { navigator.vibrate(patterns[lvl]); } catch { /* unsupported */ }
+  }
+
+  // Spoken warning: "Pothole ahead, 50 meters". Silent during quiet hours.
+  speakAlert(type = 'pothole', distanceM = null) {
+    if (this.isQuietHours()) return false;
+    if (typeof window === 'undefined' || !window.speechSynthesis) return false;
+    const names = { pothole: 'Pothole', 'speed-breaker': 'Speed breaker', 'metal-plate': 'Metal plate' };
+    const name = names[type] || 'Road hazard';
+    const text = distanceM != null ? `${name} ahead, ${Math.max(5, Math.round(distanceM / 5) * 5)} meters` : `${name} ahead`;
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 1.05;
+      window.speechSynthesis.speak(u);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // Audio tone generation via Web Audio API (zero external mp3 dependencies)
   playAlertTone(type, level = 3) {
+    if (this.isQuietHours()) {
+      // Quiet hours: no sound, haptics + screen flash only
+      this.vibrateForSeverity(level);
+      window.dispatchEvent(new CustomEvent('roadbump:flash', { detail: { reason: 'quiet-hours' } }));
+      return;
+    }
     try {
       this.ensureAudioUnlocked();
       if (!this.audioCtx) {
@@ -372,18 +416,8 @@ class SensorEngine {
         runSound();
       }
 
-      // Haptic Vibration (Physical Android device)
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        try {
-          if (level >= 3) {
-            navigator.vibrate([150, 75, 150]);
-          } else {
-            navigator.vibrate(120);
-          }
-        } catch (e) {
-          // ignore
-        }
-      }
+      // Haptic Vibration (Physical Android device), pattern by severity
+      this.vibrateForSeverity(level);
     } catch (e) {
       console.warn('Audio tone note:', e);
     }
