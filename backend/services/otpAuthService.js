@@ -36,6 +36,11 @@ function normalizePhone(raw) {
   return p;
 }
 
+// ADMIN_PHONES=+919876543210,+918888888888 -> those numbers sign in as admins
+function isAdminPhone(phone) {
+  return (process.env.ADMIN_PHONES || '').split(',').map(p => normalizePhone(p.trim())).filter(Boolean).includes(phone);
+}
+
 const hash = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
 const userIdFor = (phone) => `u_${hash(`roadbump:${phone}`).slice(0, 16)}`;
 const maskPhone = (phone) => `${phone.slice(0, 3)}******${phone.slice(-4)}`;
@@ -141,7 +146,7 @@ function verifyOtp(rawPhone, code) {
     return { status: 401, body: { success: false, message: 'Wrong code' } };
   }
   pending.delete(phone);
-  const user = { sub: userIdFor(phone), phoneMasked: maskPhone(phone) };
+  const user = { sub: userIdFor(phone), phoneMasked: maskPhone(phone), role: isAdminPhone(phone) ? 'admin' : 'citizen' };
   const token = signToken({ ...user, exp: Date.now() + TOKEN_TTL_MS });
   return { status: 200, body: { success: true, token, user } };
 }
@@ -150,7 +155,7 @@ function verifyOtp(rawPhone, code) {
 function attachUser(req, _res, next) {
   const h = req.headers.authorization || '';
   const payload = h.startsWith('Bearer ') ? verifyToken(h.slice(7)) : null;
-  if (payload) req.user = { sub: payload.sub, phoneMasked: payload.phoneMasked };
+  if (payload) req.user = { sub: payload.sub, phoneMasked: payload.phoneMasked, role: payload.role || 'citizen' };
   next();
 }
 
@@ -164,7 +169,18 @@ function requireUserIfEnabled(req, res, next) {
   next();
 }
 
+// Admin-only routes: an admin login token, or the ADMIN_API_KEY header for server scripts
+function requireAdmin(req, res, next) {
+  const key = process.env.ADMIN_API_KEY;
+  const given = req.headers['x-admin-key'];
+  const digest = v => crypto.createHash('sha256').update(String(v)).digest();
+  const keyOk = Boolean(key && given) && crypto.timingSafeEqual(digest(key), digest(given));
+  if (keyOk || (req.user && req.user.role === 'admin')) return next();
+  return res.status(req.user ? 403 : 401).json({ success: false, code: 'admin_required', message: 'Admin access required' });
+}
+
 module.exports = {
+  requireAdmin,
   requestOtp,
   verifyOtp,
   attachUser,

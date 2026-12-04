@@ -1,0 +1,68 @@
+# RoadBump: Play Store readiness task list
+
+Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started · 🧑 needs the owner (accounts, money, legal).
+
+## P0: release blockers
+
+| # | Item | Why | Status |
+|---|------|-----|--------|
+| 1 | Bundle Tailwind at build time (drop `cdn.tailwindcss.com`) | CDN build is not for production; UI breaks offline | ✅ |
+| 2 | Bundle fonts, Material Symbols and Leaflet CSS locally | Same: no runtime CDN dependency, works offline | ✅ |
+| 3 | Production API base from build config (`VITE_API_BASE`, HTTPS) | App hard-codes a LAN IP / localhost | ✅ |
+| 4 | Cleartext HTTP only in debug builds | Play/Android policy; production must use HTTPS | ✅ |
+| 5 | Release signing config + Android App Bundle (`bundleRelease`) | Play only accepts signed AABs | ✅ |
+| 6 | R8 minify + resource shrinking, keep rules for Capacitor plugins | Size + standard release hygiene | ✅ |
+| 7 | In-app account deletion + `DELETE /api/auth/me` | Play policy: apps with accounts must offer deletion | ✅ |
+| 8 | Privacy policy screen + hosted policy URL | Required for location/camera/phone data | 🔧 page served at `/privacy`; 🧑 host it at a public URL and fill in contact email |
+| 9 | Protect admin endpoints (approve, notify, export, sheets, AI, stats, network-info) | Anyone could approve pins or export data | ✅ |
+| 10 | Civic (admin) screen only for admin accounts | Citizens should not see the municipal console | ✅ tab and screen hidden unless signed in as an `ADMIN_PHONES` number |
+| 11 | Remove fake data: Report screen (forced "verified", 6 confirmations, Ward #104, stock photo), Civic seed data, HUD/Sensor demo values, "Synced to Phone 2 & Google Sheets" toasts | App must not show invented data | 🔧 Report, Map, HUD radar, auto-reports, toasts and alerts fixed; Civic (admin-only) and Sensor screens still contain demo content |
+| 12 | Replace fake "Emergency broadcast" button | It claims to alert units but sends nothing | ✅ |
+| 13 | Hide USB-tether / host override behind a developer setting | Debug tool in user UI | ✅ |
+
+## P1: quality expected of a store app
+
+| # | Item | Status |
+|---|------|--------|
+| 14 | Proper launcher icon (adaptive) and splash | ✅ |
+| 15 | Permission rationale screens (location, camera, notifications) before system prompts | ⬜ |
+| 16 | Onboarding: what the app does, consent for location/background detection | ⬜ |
+| 17 | Settings screen: alerts, quiet hours, speed gate, background detection, sign out, delete account, privacy | 🔧 Settings sheet done (account, delete, alerts, speed gate, background detection, privacy, hidden developer server URL); quiet-hours toggle still fixed at 22–05 |
+| 18 | Backend rate limiting + CORS allow-list + helmet headers | ⬜ |
+| 19 | Backend input validation on all write routes | 🔧 pins: type/severity/coords validated, client can no longer self-verify; other routes pending |
+| 20 | Server-side pagination / bounding-box query for pins | ⬜ |
+| 21 | Offline map tiles / service worker | ⬜ |
+| 22 | Crash/error reporting (e.g. Sentry or Firebase Crashlytics) | ⬜ 🧑 account |
+| 23 | Automated tests (backend routes, classifier parity, UI smoke) + CI | ⬜ |
+| 24 | Accessibility pass (labels, contrast, touch targets, font scaling) | ⬜ |
+| 25 | Localisation (English + Telugu/Hindi) | ⬜ |
+
+## P2: store listing and operations (owner)
+
+| # | Item | Status |
+|---|------|--------|
+| 26 | Google Play developer account, app listing, screenshots, feature graphic | 🧑 |
+| 27 | Data safety form (location, phone number, photos, device ID) | 🧑 (draft in `docs/data-safety.md`) |
+| 28 | Production backend hosting with HTTPS + MongoDB Atlas | 🧑 |
+| 29 | Real SMS provider (Twilio / MSG91) for OTP | 🧑 |
+| 30 | Real municipal API credentials (replace fake upload API) | 🧑 |
+| 31 | Train the classifier on real recorded drives | ⬜ needs data |
+| 32 | Keystore backup and Play App Signing enrolment | 🧑 |
+
+## Build commands
+
+```powershell
+# web bundle (set VITE_API_BASE in frontend/.env.production first)
+cd frontend; npm run build; npx cap sync android
+# release bundle for Play (needs JDK 17/21; Gradle 8.14 cannot run on Java 25)
+cd android; $env:JAVA_HOME="$env:USERPROFILE\.jdks\jbr-21.0.11"; .\gradlew.bat bundleRelease
+```
+
+Create the upload key once and keep it safe (losing it blocks updates unless Play App Signing is enabled):
+
+```powershell
+keytool -genkeypair -v -keystore roadbump-upload.jks -alias roadbump -keyalg RSA -keysize 2048 -validity 10000
+```
+
+Then fill `frontend/android/keystore.properties` (git-ignored) with `storeFile`, `storePassword`, `keyAlias`, `keyPassword`.
+Without it, release builds are signed with the debug key: fine for testing, rejected by Play.

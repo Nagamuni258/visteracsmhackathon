@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { api } from './api';
+import { api, getDeviceId } from './api';
 import { sensorEngine } from './services/sensorEngine';
 import HudScreen from './screens/HudScreen';
 import MapScreen from './screens/MapScreen';
@@ -7,19 +7,19 @@ import ReportScreen from './screens/ReportScreen';
 import SensorScreen from './screens/SensorScreen';
 import CivicScreen from './screens/CivicScreen';
 import LoginSheet from './components/LoginSheet';
+import SettingsSheet, { loadSettings, saveSettings, applySettings } from './components/SettingsSheet';
 import {
-  getLightLevel, isNative, startBackgroundDetection, stopBackgroundDetection,
+  getLightLevel, startBackgroundDetection, stopBackgroundDetection,
   isBackgroundDetectionRunning, onBackgroundHazard
 } from './utils/nativeBridge';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('hud'); // 'hud', 'map', 'report', 'sensor', 'civic'
   const [toastMessage, setToastMessage] = useState(null);
-  const [nightFlashActive, setNightFlashActive] = useState(false);
+  const [settings, setSettings] = useState(() => { const st = loadSettings(); applySettings(st); return st; });
+  const [nightFlashActive, setNightFlashActive] = useState(settings.nightFlash);
   const [emergencyAlertActive, setEmergencyAlertActive] = useState(false);
-  const [showUsbModal, setShowUsbModal] = useState(false);
-  const [customHost, setCustomHost] = useState(api.getBaseUrl());
-  const [networkInfo, setNetworkInfo] = useState(null);
+  const [showSettings, setShowSettings] = useState(false);
   const [newCivicTicket, setNewCivicTicket] = useState(null);
   const [focusedMapPin, setFocusedMapPin] = useState(null);
   const [peerHazardAlert, setPeerHazardAlert] = useState(null);
@@ -92,13 +92,9 @@ export default function App() {
   useEffect(() => {
     sensorEngine.init();
 
-    api.getNetworkInfo().then(info => {
-      if (info) setNetworkInfo(info);
-    });
-
     // ⚡ Real-Time Multi-Device Peer Listener (Phone 1 detects -> Phone 2 alerts & maps)
     const unsubscribeEvents = api.subscribeToEvents((event) => {
-      if (event.type === 'hazard_detected' && event.pin) {
+      if (event.type === 'hazard_detected' && event.pin && event.sourceDevice !== getDeviceId()) {
         const pin = event.pin;
         const impact = event.impact || {};
 
@@ -112,12 +108,6 @@ export default function App() {
           timeStr: new Date().toLocaleTimeString()
         });
 
-        // 3. Immediately focus pin and auto-switch to Map tab so Phone 2 shows it live
-        setFocusedMapPin(pin);
-        setActiveTab('map');
-
-        // 4. Inform user
-        showToast(`⚡ PEER HAZARD DETECTED: ${pin.type?.toUpperCase()} (${impact.gForce || '1.05G'}) — Map Updated!`);
       }
 
       if (event.type === 'hazard_status_changed' && event.pin) {
@@ -126,12 +116,12 @@ export default function App() {
       }
 
       if (event.type === 'hazard_approved' && event.pin) {
-        showToast(`✅ Live hazard verified by community: [${event.pin.type}]`);
+        showToast(`✅ A ${event.pin.type} was approved by the city`);
       }
     });
 
     const onAutoHazard = (e) => {
-      showToast(`🚨 SHAKE REGISTERED: ${e.detail.type?.toUpperCase()} (${e.detail.severity}) — Synced to Phone 2 & Google Sheets!`);
+      showToast(`📍 ${e.detail.type || 'Hazard'} reported (${e.detail.severity || 'unrated'}) — others can now confirm it`);
       if (nightFlashActiveRef.current) {
         setEmergencyAlertActive(true);
         setTimeout(() => setEmergencyAlertActive(false), 2000);
@@ -173,17 +163,20 @@ export default function App() {
     };
   }, [showToast]);
 
-  const handleFlashToggle = () => {
-    const next = !nightFlashActive;
-    setNightFlashActive(next);
-    showToast(next ? 'Night Flash Warning Strobe Activated' : 'Night Flash Strobe Disabled');
+  const updateSettings = (next) => {
+    setSettings(next);
+    saveSettings(next);
+    setNightFlashActive(next.nightFlash);
   };
 
-  const handleEmergencyTrigger = () => {
-    setEmergencyAlertActive(true);
-    showToast('EMERGENCY HAZARD BROADCAST SENT to nearby units');
-    setTimeout(() => setEmergencyAlertActive(false), 4000);
+  const handleFlashToggle = () => {
+    const next = !nightFlashActive;
+    updateSettings({ ...settings, nightFlash: next });
+    showToast(next ? 'Night flash on: the screen flashes near hazards in the dark' : 'Night flash off');
   };
+
+  const isAdmin = authUser?.role === 'admin';
+  useEffect(() => { if (activeTab === 'civic' && !isAdmin) setActiveTab('hud'); }, [activeTab, isAdmin]);
 
   return (
     <div className="flex flex-col min-h-screen bg-[#EEF2F7] text-[#243248] antialiased select-none font-['Poppins']">
@@ -192,7 +185,7 @@ export default function App() {
         <div className="h-16 px-3 flex items-center justify-between gap-2 max-w-lg mx-auto">
           {/* Logo & Brand Tag */}
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-amber-400 to-orange-500 clay-card flex items-center justify-center p-1.5 shrink-0 shadow-sm border border-white">
+            <div className="w-9 h-9 rounded-2xl flex items-center justify-center p-1.5 shrink-0 shadow-sm border border-white" style={{ background: 'linear-gradient(45deg, #FBBF24, #F97316)' }}>
               <span className="material-symbols-outlined text-white text-[22px] font-bold">
                 minor_crash
               </span>
@@ -236,35 +229,10 @@ export default function App() {
               </span>
             </button>
 
-            {/* Emergency Hazard Alert */}
-            <button
-              aria-label="Emergency Hazard Alert"
-              className={`w-9 h-9 flex items-center justify-center rounded-2xl clay-pill relative active:scale-95 transition-all ${
-                emergencyAlertActive
-                  ? 'bg-red-500 text-white animate-bounce'
-                  : 'bg-[#FFE4E4] text-[#EF4444]'
-              }`}
-              onClick={handleEmergencyTrigger}
-              type="button"
-            >
-              <span className="material-symbols-outlined text-[20px]">notifications_active</span>
-              <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#EF4444] animate-pulse"></span>
-            </button>
-
             {/* Profile Avatar & Tethering Modal Trigger */}
             <button
-              onClick={() => {
-                if (authUser) {
-                  api.signOut();
-                  setAuthUser(null);
-                  showToast('Signed out');
-                  if (authRequired) setShowLogin(true);
-                } else {
-                  setShowLogin(true);
-                }
-              }}
-              aria-label={authUser ? `Signed in as ${authUser.phoneMasked}. Sign out` : 'Sign in with phone'}
-              title={authUser ? `${authUser.phoneMasked} — tap to sign out` : 'Sign in'}
+              onClick={() => (authUser ? setShowSettings(true) : setShowLogin(true))}
+              aria-label={authUser ? `Account ${authUser.phoneMasked}` : 'Sign in with phone'}
               className={`w-9 h-9 rounded-2xl clay-pill flex flex-col items-center justify-center shadow-sm active:scale-95 transition-transform ${authUser ? 'bg-emerald-500 text-white' : 'bg-white text-slate-700'}`}
               type="button"
             >
@@ -272,12 +240,12 @@ export default function App() {
               <span className="text-[7px] font-extrabold leading-none mt-0.5 uppercase">{authUser ? 'Me' : 'Login'}</span>
             </button>
             <button
-              onClick={() => setShowUsbModal(true)}
-              aria-label="Network & User Settings"
+              onClick={() => setShowSettings(true)}
+              aria-label="Settings"
               className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-[#3B82F6] to-[#60A5FA] clay-pill flex items-center justify-center shadow-sm text-white active:scale-95 transition-transform"
               type="button"
             >
-              <span className="material-symbols-outlined text-white text-[19px]">cable</span>
+              <span className="material-symbols-outlined text-white text-[19px]">settings</span>
             </button>
           </div>
         </div>
@@ -323,14 +291,14 @@ export default function App() {
             onToast={showToast}
             onNavigateToCivic={handleReportToCivic}
             onApproveAndNavigateToMap={handleApproveAndNavigateToMap}
-            onReportSubmitted={(pin) => showToast(`Report RB-${pin?.id || '9021'} logged in database.`)}
+            onReportSubmitted={() => {}}
           />
         )}
         {activeTab === 'sensor' && <SensorScreen onToast={showToast} />}
-        {activeTab === 'civic' && (
+        {activeTab === 'civic' && isAdmin && (
           <CivicScreen
             onToast={showToast}
-            onOpenUsbModal={() => setShowUsbModal(true)}
+            onOpenUsbModal={() => setShowSettings(true)}
             initialTicket={newCivicTicket}
             onNavigateToMap={handleApproveAndNavigateToMap}
           />
@@ -350,10 +318,10 @@ export default function App() {
                 </div>
                 <div className="flex flex-col">
                   <span className="text-[10px] font-extrabold uppercase tracking-widest text-orange-200">
-                    ⚡ LIVE PEER DETECTED • PHONE 1
+                    Reported nearby just now
                   </span>
                   <h4 className="text-sm font-extrabold tracking-tight leading-tight">
-                    {peerHazardAlert.pin?.type?.toUpperCase() || 'POTHOLE'} HAZARD (1.0G SPIKE)
+                    {(peerHazardAlert.pin?.type || 'hazard').replace('-', ' ').toUpperCase()} • {peerHazardAlert.pin?.severity || 'unrated'}
                   </h4>
                 </div>
               </div>
@@ -371,13 +339,13 @@ export default function App() {
               <div className="flex items-center gap-1.5">
                 <span className="text-orange-200 text-[10px]">IMPACT:</span>
                 <span className="font-bold text-white bg-white/20 px-2 py-0.5 rounded-md">
-                  {peerHazardAlert.impact?.gForce || '1.05G'}
+                  {peerHazardAlert.impact?.gForce || '—'}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="text-orange-200 text-[10px]">DEPTH:</span>
+                <span className="text-orange-200 text-[10px]">STATUS:</span>
                 <span className="font-bold text-white bg-white/20 px-2 py-0.5 rounded-md">
-                  ~{peerHazardAlert.impact?.depthCm || 14.5} cm
+                  {peerHazardAlert.pin?.status || 'unverified'}
                 </span>
               </div>
               <span className="text-[10px] text-white/70">
@@ -396,7 +364,7 @@ export default function App() {
                 className="flex-1 py-2.5 px-3 rounded-2xl bg-white text-orange-600 hover:bg-orange-50 font-extrabold text-xs shadow-md active:scale-95 transition-transform flex items-center justify-center gap-1.5"
               >
                 <span className="material-symbols-outlined text-[16px]">explore</span>
-                <span>VIEW LIVE PIN ON MAP</span>
+                <span>View on map</span>
               </button>
               <button
                 onClick={() => setPeerHazardAlert(null)}
@@ -408,6 +376,11 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Hazard flash: strobes the whole screen near hazards in the dark / quiet hours */}
+      {emergencyAlertActive && (
+        <div aria-hidden="true" className="fixed inset-0 z-[250] pointer-events-none bg-amber-300 animate-[rbflash_0.25s_steps(2)_infinite]" />
       )}
 
       {/* Toast Notification */}
@@ -483,7 +456,7 @@ export default function App() {
             <span className="text-[10px] tracking-tight">Sensor</span>
           </button>
 
-          {/* Civic */}
+          {isAdmin && (
           <button
             onClick={() => setActiveTab('civic')}
             className={`flex flex-col items-center justify-center gap-1 min-w-[58px] h-12 rounded-2xl transition-all active:scale-95 ${
@@ -496,106 +469,22 @@ export default function App() {
             <span className="material-symbols-outlined text-[22px]">policy</span>
             <span className="text-[10px] tracking-tight">Civic</span>
           </button>
+          )}
         </div>
       </nav>
 
-      {/* USB Tethering & ADB Bridge Modal */}
-      {showUsbModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-fadeIn">
-          <div className="clay-card rounded-3xl p-6 bg-white w-full max-w-sm flex flex-col gap-4 shadow-2xl border border-white">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center">
-                  <span className="material-symbols-outlined text-[20px]">cable</span>
-                </div>
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-800">USB Tethering Bridge</h3>
-                  <span className="text-[10px] font-medium text-slate-400">Android ADB Connectivity</span>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowUsbModal(false)}
-                className="w-8 h-8 rounded-full clay-card flex items-center justify-center text-slate-400 hover:text-slate-700"
-                type="button"
-              >
-                <span className="material-symbols-outlined text-[16px]">close</span>
-              </button>
-            </div>
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={bgDetection}
-              onClick={toggleBackgroundDetection}
-              disabled={!isNative()}
-              className="clay-inset p-3 rounded-2xl flex items-center justify-between text-left disabled:opacity-50"
-            >
-              <span className="flex flex-col">
-                <span className="text-xs font-bold text-slate-700">Background detection</span>
-                <span className="text-[10px] text-slate-500">
-                  {isNative() ? 'Keeps detecting hazards with the screen off' : 'Available in the Android app'}
-                </span>
-              </span>
-              <span className={`w-10 h-6 rounded-full p-0.5 transition-colors ${bgDetection ? 'bg-emerald-500' : 'bg-slate-300'}`}>
-                <span className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${bgDetection ? 'translate-x-4' : ''}`} />
-              </span>
-            </button>
-
-            <div className="clay-inset p-3 rounded-2xl flex flex-col gap-1.5 text-xs">
-              <div className="flex items-center justify-between font-mono">
-                <span className="text-slate-500">ADB Reverse 3000:</span>
-                <span className="text-emerald-600 font-bold">Active</span>
-              </div>
-              <div className="flex items-center justify-between font-mono">
-                <span className="text-slate-500">ADB Reverse 5000:</span>
-                <span className="text-emerald-600 font-bold">Active</span>
-              </div>
-              {networkInfo && (
-                <div className="flex items-center justify-between font-mono">
-                  <span className="text-slate-500">Host Local IP:</span>
-                  <span className="text-indigo-600 font-bold">{networkInfo.recommendedIp}</span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                Backend API Endpoint
-              </label>
-              <input
-                className="clay-inset-input rounded-xl px-3 py-2 text-xs font-mono text-slate-800 w-full"
-                type="text"
-                value={customHost}
-                onChange={(e) => setCustomHost(e.target.value)}
-              />
-            </div>
-
-            <div className="flex gap-2 pt-1">
-              <button
-                className="clay-button-primary flex-1 py-2.5 rounded-xl text-xs font-bold"
-                onClick={() => {
-                  api.setCustomHost(customHost);
-                  showToast('API Endpoint Updated!');
-                  setShowUsbModal(false);
-                }}
-                type="button"
-              >
-                Save
-              </button>
-              <button
-                className="clay-btn-neutral px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600"
-                onClick={() => {
-                  api.setCustomHost('');
-                  setCustomHost(api.getBaseUrl());
-                  showToast('Reset to default');
-                }}
-                type="button"
-              >
-                Reset
-              </button>
-            </div>
-          </div>
-        </div>
+      {showSettings && (
+        <SettingsSheet
+          onClose={() => setShowSettings(false)}
+          onToast={showToast}
+          authUser={authUser}
+          onSignIn={() => { setShowSettings(false); setShowLogin(true); }}
+          onSignedOut={() => { setAuthUser(null); if (authRequired) setShowLogin(true); }}
+          settings={settings}
+          onSettingsChange={updateSettings}
+          bgDetection={bgDetection}
+          onToggleBackground={toggleBackgroundDetection}
+        />
       )}
 
     </div>

@@ -1,0 +1,186 @@
+import React, { useState } from 'react';
+import { api } from '../api';
+import { sensorEngine } from '../services/sensorEngine';
+import { isNative } from '../utils/nativeBridge';
+
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.1.0';
+const SETTINGS_KEY = 'roadbump_settings';
+
+export function loadSettings() {
+  try {
+    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+  } catch {
+    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10 };
+  }
+}
+
+export function saveSettings(s) {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* storage full */ }
+  applySettings(s);
+}
+
+export function applySettings(s) {
+  sensorEngine.config.voiceAlerts = s.voiceAlerts;
+  sensorEngine.config.speedGateKmH = s.speedGateKmH;
+}
+
+function Row({ icon, title, subtitle, children, onClick, danger }) {
+  const Tag = onClick ? 'button' : 'div';
+  return (
+    <Tag type={onClick ? 'button' : undefined} onClick={onClick}
+      className="w-full flex items-center gap-3 px-4 py-3 text-left border-b border-slate-100 last:border-0 active:bg-slate-50">
+      <span className={`material-symbols-outlined text-[22px] ${danger ? 'text-red-500' : 'text-slate-500'}`}>{icon}</span>
+      <span className="flex-1 min-w-0">
+        <span className={`block text-sm font-semibold ${danger ? 'text-red-600' : 'text-slate-800'}`}>{title}</span>
+        {subtitle && <span className="block text-xs text-slate-500">{subtitle}</span>}
+      </span>
+      {children}
+    </Tag>
+  );
+}
+
+function Toggle({ on, onChange, label, disabled }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled}
+      onClick={e => { e.stopPropagation(); onChange(!on); }}
+      className={`w-11 h-6 rounded-full p-0.5 shrink-0 transition-colors disabled:opacity-40 ${on ? 'bg-emerald-500' : 'bg-slate-300'}`}>
+      <span className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-5' : ''}`} />
+    </button>
+  );
+}
+
+export default function SettingsSheet({
+  onClose, onToast, authUser, onSignIn, onSignedOut,
+  settings, onSettingsChange, bgDetection, onToggleBackground
+}) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [devTaps, setDevTaps] = useState(0);
+  const [host, setHost] = useState(api.getBaseUrl());
+  const showDev = devTaps >= 7 || import.meta.env.DEV;
+
+  const update = patch => onSettingsChange({ ...settings, ...patch });
+
+  const privacyUrl = (() => {
+    try { return new URL('/privacy', api.getBaseUrl()).toString(); } catch { return null; }
+  })();
+
+  const deleteAccount = async () => {
+    setDeleting(true);
+    try {
+      const res = await api.deleteAccount();
+      if (!res.success) throw new Error(res.message || 'Could not delete account');
+      api.signOut();
+      try { localStorage.removeItem('roadbump_trips'); localStorage.removeItem('roadbump_trip_active'); } catch { /* ignore */ }
+      onSignedOut();
+      onToast('Your account and personal data were deleted');
+      onClose();
+    } catch (e) {
+      onToast(`⚠️ ${e.message}`);
+    } finally {
+      setDeleting(false);
+      setConfirmDelete(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[300] bg-black/40 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={onClose}>
+      <div className="w-full max-w-md max-h-[88vh] overflow-y-auto bg-[#EEF2F7] rounded-t-3xl sm:rounded-3xl pb-safe" onClick={e => e.stopPropagation()}>
+        <div className="sticky top-0 bg-[#EEF2F7] px-5 pt-4 pb-2 flex items-center justify-between z-10">
+          <h2 id="settings-title" className="text-lg font-extrabold text-slate-900">Settings</h2>
+          <button type="button" aria-label="Close settings" onClick={onClose} className="w-9 h-9 rounded-full bg-white flex items-center justify-center text-slate-500">
+            <span className="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+
+        <div className="px-4 pb-4 flex flex-col gap-4">
+          <section>
+            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Account</h3>
+            <div className="bg-white rounded-2xl overflow-hidden">
+              {authUser ? (
+                <>
+                  <Row icon="verified_user" title={authUser.phoneMasked} subtitle={authUser.role === 'admin' ? 'Signed in • municipal admin' : 'Signed in'} />
+                  <Row icon="logout" title="Sign out" onClick={() => { api.signOut(); onSignedOut(); onToast('Signed out'); }} />
+                  <Row icon="delete_forever" title="Delete account" subtitle="Deletes your movement logs and votes; your reports stay anonymous" danger onClick={() => setConfirmDelete(true)} />
+                </>
+              ) : (
+                <Row icon="login" title="Sign in with phone" subtitle="Needed to report and vote when the server requires it" onClick={onSignIn} />
+              )}
+            </div>
+          </section>
+
+          <section>
+            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Alerts</h3>
+            <div className="bg-white rounded-2xl overflow-hidden">
+              <Row icon="record_voice_over" title="Voice alerts" subtitle={'"Pothole ahead, 50 meters"'}>
+                <Toggle label="Voice alerts" on={settings.voiceAlerts} onChange={v => update({ voiceAlerts: v })} />
+              </Row>
+              <Row icon="flash_on" title="Night flash" subtitle="Flash the screen near hazards when it is dark">
+                <Toggle label="Night flash" on={settings.nightFlash} onChange={v => update({ nightFlash: v })} />
+              </Row>
+              <Row icon="bedtime" title="Quiet hours" subtitle="10 PM – 5 AM: no sound, vibration and flash only" />
+            </div>
+          </section>
+
+          <section>
+            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Detection</h3>
+            <div className="bg-white rounded-2xl overflow-hidden">
+              <Row icon="speed" title="Auto-report speed" subtitle="Bumps are reported automatically only above this speed">
+                <select aria-label="Auto-report speed" value={settings.speedGateKmH}
+                  onChange={e => update({ speedGateKmH: Number(e.target.value) })}
+                  className="rounded-xl border-slate-200 text-sm py-1.5 pl-2 pr-7">
+                  {[10, 15, 20, 30].map(v => <option key={v} value={v}>{v} km/h</option>)}
+                </select>
+              </Row>
+              <Row icon="satellite_alt" title="Background detection"
+                subtitle={isNative() ? 'Keep detecting with the screen off (shows a notification)' : 'Available in the Android app'}>
+                <Toggle label="Background detection" on={bgDetection} onChange={onToggleBackground} disabled={!isNative()} />
+              </Row>
+            </div>
+          </section>
+
+          <section>
+            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">About</h3>
+            <div className="bg-white rounded-2xl overflow-hidden">
+              {privacyUrl && <Row icon="policy" title="Privacy policy" onClick={() => window.open(privacyUrl, '_blank')} />}
+              <Row icon="info" title="Version" subtitle={`RoadBump ${APP_VERSION}`} onClick={() => setDevTaps(t => t + 1)} />
+            </div>
+          </section>
+
+          {showDev && (
+            <section>
+              <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Developer</h3>
+              <div className="bg-white rounded-2xl p-4 flex flex-col gap-2">
+                <label htmlFor="dev-host" className="text-xs font-semibold text-slate-600">Server URL</label>
+                <input id="dev-host" value={host} onChange={e => setHost(e.target.value)} className="rounded-xl border-slate-200 text-xs font-mono" />
+                <div className="flex gap-2">
+                  <button type="button" className="flex-1 h-9 rounded-xl bg-[#1A73E8] text-white text-xs font-bold"
+                    onClick={() => { api.setCustomHost(host); onToast('Server URL saved'); }}>Save</button>
+                  <button type="button" className="h-9 px-3 rounded-xl bg-slate-100 text-xs font-bold text-slate-600"
+                    onClick={() => { api.setCustomHost(''); setHost(api.getBaseUrl()); onToast('Server URL reset'); }}>Reset</button>
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+
+      {confirmDelete && (
+        <div className="fixed inset-0 z-[310] bg-black/50 flex items-center justify-center p-6" onClick={e => { e.stopPropagation(); setConfirmDelete(false); }}>
+          <div className="bg-white rounded-3xl p-6 max-w-sm w-full flex flex-col gap-3" role="alertdialog" aria-labelledby="del-title" onClick={e => e.stopPropagation()}>
+            <h3 id="del-title" className="text-lg font-extrabold text-slate-900">Delete your account?</h3>
+            <p className="text-sm text-slate-600">
+              This permanently deletes your movement logs and removes your votes. Hazards you reported stay on the map without your name. This cannot be undone.
+            </p>
+            <div className="flex gap-2 pt-2">
+              <button type="button" className="flex-1 h-11 rounded-xl bg-slate-100 font-bold text-slate-700" onClick={() => setConfirmDelete(false)}>Cancel</button>
+              <button type="button" disabled={deleting} className="flex-1 h-11 rounded-xl bg-red-600 font-bold text-white disabled:opacity-60" onClick={deleteAccount}>
+                {deleting ? 'Deleting…' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

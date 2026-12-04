@@ -428,7 +428,7 @@ class SensorEngine {
 
   // Spoken warning: "Pothole ahead, 50 meters". Silent during quiet hours.
   speakAlert(type = 'pothole', distanceM = null) {
-    if (this.isQuietHours()) return false;
+    if (this.isQuietHours() || this.config.voiceAlerts === false) return false;
     if (typeof window === 'undefined' || !window.speechSynthesis) return false;
     const names = { pothole: 'Pothole', 'speed-breaker': 'Speed breaker', 'metal-plate': 'Metal plate' };
     const name = names[type] || 'Road hazard';
@@ -528,32 +528,27 @@ class SensorEngine {
   async dispatchAutoHazard(type = 'pothole', severity = { level: 4, label: 'Critical' }, peakG = 1.05) {
     try {
       const gVal = typeof peakG === 'number' ? peakG : 1.05;
-      const calculatedDepth = +(Math.min(22, Math.max(8.5, gVal * 12.0))).toFixed(1);
-      const lat = this.state.latitude || 17.440081;
-      const lng = this.state.longitude || 78.348915;
-
+      // Never file reports from simulated/test signals or without a real position
+      if (this.simulating) return null;
+      if (!this.state.gpsFix) {
+        this.emitEvent('detectionIgnored', { kind: 'no-gps', speed: 0, gate: this.config.speedGateKmH, gpsFix: false });
+        return null;
+      }
       const payload = {
         type: type || 'pothole',
-        severity: severity?.label || 'Critical',
-        severityLevel: severity?.level || 4,
-        latitude: lat,
-        longitude: lng,
-        speed: +(this.state.speed || 5.0).toFixed(1),
+        severity: severity?.label || 'Moderate',
+        severityLevel: severity?.level || 2,
+        latitude: +this.state.latitude.toFixed(6),
+        longitude: +this.state.longitude.toFixed(6),
+        speed: +(this.state.speed || 0).toFixed(1),
         heading: this.state.heading != null ? Math.round(this.state.heading) : null,
-        source: 'vehicle_sensor_1g',
-        reporterId: 'roadbump-demo-phone-1',
+        source: 'vehicle_sensor',
         gForce: `${gVal.toFixed(2)}G`,
-        rmsVibration: +(this.state.rmsVibration || 1.05).toFixed(2),
-        depthCm: calculatedDepth,
-        description: `Automated 1.0G Telemetry Spike: ${gVal.toFixed(2)}G vertical impact registered.`,
-        address: `Live Impact Corridor [${lat.toFixed(4)}°, ${lng.toFixed(4)}°], Cyber Towers Junction, Hyderabad`,
-        photoUrl: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAY4bMyLpnCB9JFlYz__d3Nl_cXlNy66t7iPfrvaU7S6pFYB8dvHbBRibB2JS1EbmWGrnCAipgeqEvcfVFarWaaT_np-fs6qskRr7e1aIaMtnjth6x-mFcepnGVEfLkcLik7cWri8xFSGEKBPdhJytEE1hx_E-T7upZtHBspENIbSbQLMg64l71LKTN7nUxb26kYoovrC1w-wPdlW1aLLKIyB0-SkY92AhXztA-aVJX',
-        status: 'provisional', // community votes decide (3 confirms -> verified)
-        confirmations: 1
+        description: `Detected by phone sensors (${gVal.toFixed(2)} g impact)`
       };
 
       const res = await api.createPin(payload);
-      console.log('🚨 1.0G Hazard Auto-Registered in MongoDB & Broadcast to Peers:', res);
+      if (res && res.success === false) return res;
 
       // Notify local UI listeners
       this.emitEvent('autoHazardDetected', {
@@ -600,6 +595,7 @@ class SensorEngine {
   simulatePattern(type, customPeak = 2.8) {
     const steps = 15;
     let step = 0;
+    this.simulating = true; // test signal: classify and show, but never report
 
     const interval = setInterval(() => {
       step++;
@@ -628,6 +624,7 @@ class SensorEngine {
 
       if (step >= steps) {
         clearInterval(interval);
+        setTimeout(() => { this.simulating = false; }, 1600);
       }
     }, 10);
   }

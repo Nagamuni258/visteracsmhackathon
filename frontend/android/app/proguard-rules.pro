@@ -19,3 +19,11 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# --- RoadBump ---
+# Capacitor discovers plugins and @PluginMethod handlers by reflection
+-keep class com.getcapacitor.** { *; }
+-keep @com.getcapacitor.annotation.CapacitorPlugin class * { *; }
+-keepclassmembers class * { @com.getcapacitor.PluginMethod public *; }
+-keep class com.roadbump.app.** { *; }
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
