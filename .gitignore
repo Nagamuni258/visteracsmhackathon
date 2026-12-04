@@ -1,0 +1,4 @@
+
+# Secrets and dependencies
+backend/.env
+node_modules/
