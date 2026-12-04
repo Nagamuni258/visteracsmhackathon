@@ -25,8 +25,8 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | # | Item | Status |
 |---|------|--------|
 | 14 | Proper launcher icon (adaptive) and splash | ✅ |
-| 15 | Permission rationale screens (location, camera, notifications) before system prompts | ⬜ |
-| 16 | Onboarding: what the app does, consent for location/background detection | ⬜ |
+| 15 | Permission rationale screens (location, camera, notifications) before system prompts | ✅ native check/request plugin, rationale cards, blocked → Android settings; Fix buttons on HUD/Report |
+| 16 | Onboarding: what the app does, consent for location/background detection | ✅ 3-step intro (what it does, permissions, data consent stored with timestamp); replay from Settings |
 | 17 | Settings screen: alerts, quiet hours, speed gate, background detection, sign out, delete account, privacy | 🔧 Settings sheet done (account, delete, alerts, speed gate, background detection, privacy, hidden developer server URL); quiet-hours toggle still fixed at 22–05 |
 | 18 | Backend rate limiting + CORS allow-list + helmet headers | ⬜ |
 | 19 | Backend input validation on all write routes | 🔧 pins: type/severity/coords validated, client can no longer self-verify; other routes pending |

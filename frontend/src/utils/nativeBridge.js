@@ -5,6 +5,41 @@ import { api, getDeviceId, getAuth } from '../api';
 
 const AmbientLight = registerPlugin('AmbientLight');
 const HazardService = registerPlugin('HazardService');
+const Permissions = registerPlugin('RoadBumpPermissions');
+
+// ---- Runtime permissions ----
+// Returns { location, camera, notifications } with 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale'
+export async function checkPermissions() {
+  if (isNative()) {
+    try { return await Permissions.check(); } catch { /* old APK */ }
+  }
+  const out = { location: 'prompt', camera: 'prompt', notifications: 'granted' };
+  try {
+    if (navigator.permissions) {
+      out.location = (await navigator.permissions.query({ name: 'geolocation' })).state;
+      out.camera = (await navigator.permissions.query({ name: 'camera' })).state;
+    }
+  } catch { /* unsupported */ }
+  return out;
+}
+
+export async function requestPermissions(list) {
+  if (isNative()) {
+    try { return await Permissions.request({ permissions: list }); } catch { /* fall through */ }
+  }
+  // Web: trigger the browser prompts directly
+  if (list.includes('location') && navigator.geolocation) {
+    await new Promise(r => navigator.geolocation.getCurrentPosition(r, r, { timeout: 10000 }));
+  }
+  return checkPermissions();
+}
+
+export async function openAppSettings() {
+  if (isNative()) {
+    try { await Permissions.openAppSettings(); return true; } catch { /* ignore */ }
+  }
+  return false;
+}
 
 export const isNative = () => Capacitor.isNativePlatform();
 
