@@ -192,7 +192,7 @@ export default function CivicScreen({ onToast, onOpenUsbModal, initialTicket, on
   const isCurrentApproved = approvedList.includes(displayId) || displayTicket?.civicStatus === 'dispatched';
 
   return (
-    <div className="flex flex-col relative w-full pt-20 pb-28 min-h-screen px-4 gap-5 animate-fadeIn select-none">
+    <div className="flex flex-col relative w-full screen-top-safe screen-bottom-safe min-h-screen px-4 gap-5 animate-fadeIn select-none">
       {/* Status & Ward Context Card */}
       <div className="clay-card rounded-3xl p-5 flex flex-col gap-3.5 bg-white shadow-md border border-white">
         <div className="flex items-center justify-between gap-2">

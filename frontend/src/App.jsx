@@ -6,6 +6,11 @@ import MapScreen from './screens/MapScreen';
 import ReportScreen from './screens/ReportScreen';
 import SensorScreen from './screens/SensorScreen';
 import CivicScreen from './screens/CivicScreen';
+import LoginSheet from './components/LoginSheet';
+import {
+  getLightLevel, isNative, startBackgroundDetection, stopBackgroundDetection,
+  isBackgroundDetectionRunning, onBackgroundHazard
+} from './utils/nativeBridge';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('hud'); // 'hud', 'map', 'report', 'sensor', 'civic'
@@ -18,14 +23,57 @@ export default function App() {
   const [newCivicTicket, setNewCivicTicket] = useState(null);
   const [focusedMapPin, setFocusedMapPin] = useState(null);
   const [peerHazardAlert, setPeerHazardAlert] = useState(null);
-
-  const nightFlashActiveRef = useRef(nightFlashActive);
-  nightFlashActiveRef.current = nightFlashActive;
-
   const showToast = useCallback((msg) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
   }, []);
+
+  const [authUser, setAuthUser] = useState(api.getUser());
+  const [authRequired, setAuthRequired] = useState(false);
+  // Show sign-in on launch unless signed in or the user chose "continue as guest"
+  const [showLogin, setShowLogin] = useState(() => {
+    try { return !api.getUser() && localStorage.getItem('roadbump_guest') !== '1'; } catch { return true; }
+  });
+  const [bgDetection, setBgDetection] = useState(false);
+
+  useEffect(() => {
+    isBackgroundDetectionRunning().then(setBgDetection);
+    return onBackgroundHazard((h) => {
+      showToast(`🛰️ Background detection: ${h.type} (${Math.round(h.confidence * 100)}%) reported`);
+    });
+  }, [showToast]);
+
+  const toggleBackgroundDetection = async () => {
+    try {
+      if (bgDetection) {
+        await stopBackgroundDetection();
+        setBgDetection(false);
+        showToast('Background detection stopped');
+      } else {
+        await startBackgroundDetection();
+        setBgDetection(true);
+        showToast('🛰️ Background detection on: keeps watching with the screen off (above 10 km/h)');
+      }
+    } catch (e) {
+      showToast(`⚠️ ${e.message || e}`);
+    }
+  };
+
+  // Ask the server whether sign-in is mandatory (REQUIRE_AUTH=true)
+  useEffect(() => {
+    api.getAuthConfig()
+      .then(cfg => {
+        if (!cfg || !cfg.success) return;
+        setAuthRequired(!!cfg.required);
+        if (!cfg.user && api.getUser()) { api.signOut(); setAuthUser(null); } // token expired / server secret changed
+        if (cfg.required && !cfg.user) setShowLogin(true);
+      })
+      .catch(() => {});
+  }, []);
+
+  const nightFlashActiveRef = useRef(nightFlashActive);
+  nightFlashActiveRef.current = nightFlashActive;
+
 
   const handleReportToCivic = (ticket) => {
     setNewCivicTicket(ticket);
@@ -92,11 +140,13 @@ export default function App() {
     window.addEventListener('roadbump:autoHazardDetected', onAutoHazard);
 
     // Screen flash: always in quiet hours (sound is muted), otherwise when Night Flash is on
-    const onFlash = (e) => {
-      if (e.detail?.reason === 'quiet-hours' || nightFlashActiveRef.current) {
-        setEmergencyAlertActive(true);
-        setTimeout(() => setEmergencyAlertActive(false), 1500);
-      }
+    const onFlash = async (e) => {
+      const quiet = e.detail?.reason === 'quiet-hours';
+      if (!quiet && !nightFlashActiveRef.current) return;
+      const light = await getLightLevel();
+      if (!light.lowLight) return; // bright screen / daylight: a flash would not be noticed
+      setEmergencyAlertActive(true);
+      setTimeout(() => setEmergencyAlertActive(false), 1500);
     };
     window.addEventListener('roadbump:flash', onFlash);
 
@@ -129,21 +179,21 @@ export default function App() {
   return (
     <div className="flex flex-col min-h-screen bg-[#EEF2F7] text-[#243248] antialiased select-none font-['Poppins']">
       {/* Top Sticky Tactile Clay Header */}
-      <header className="fixed top-0 w-full z-50 bg-[#EEF2F7]/95 backdrop-blur-xl pt-2.5 pb-1 shadow-[0_4px_16px_rgba(160,175,195,0.25)] border-b border-white/60">
-        <div className="h-16 px-4 flex items-center justify-between gap-3 max-w-lg mx-auto">
+      <header className="fixed top-0 w-full z-50 bg-[#EEF2F7]/95 backdrop-blur-xl header-safe pb-1 shadow-[0_4px_16px_rgba(160,175,195,0.25)] border-b border-white/60">
+        <div className="h-16 px-3 flex items-center justify-between gap-2 max-w-lg mx-auto">
           {/* Logo & Brand Tag */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-400 to-orange-500 clay-card flex items-center justify-center p-1.5 shrink-0 shadow-sm border border-white">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-amber-400 to-orange-500 clay-card flex items-center justify-center p-1.5 shrink-0 shadow-sm border border-white">
               <span className="material-symbols-outlined text-white text-[22px] font-bold">
                 minor_crash
               </span>
             </div>
             <div className="flex flex-col min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-[17px] font-extrabold tracking-tight text-[#1E293B] leading-none truncate">
+                <span className="text-[17px] font-extrabold tracking-tight text-[#1E293B] leading-none whitespace-nowrap">
                   RoadBump
                 </span>
-                <span className="text-[10px] font-bold text-[#FF6F61] px-2 py-0.5 rounded-full bg-white clay-pill tracking-wider uppercase shrink-0">
+                <span className="hidden min-[480px]:inline text-[10px] font-bold text-[#FF6F61] px-2 py-0.5 rounded-full bg-white clay-pill tracking-wider uppercase shrink-0">
                   {activeTab.toUpperCase()}
                 </span>
               </div>
@@ -160,11 +210,11 @@ export default function App() {
           </div>
 
           {/* Header Action Buttons */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Flash Torch Toggle */}
             <button
               aria-label="Toggle Night Flash Mode"
-              className={`w-10 h-10 flex items-center justify-center rounded-2xl clay-pill transition-all active:scale-95 ${
+              className={`w-9 h-9 flex items-center justify-center rounded-2xl clay-pill transition-all active:scale-95 ${
                 nightFlashActive
                   ? 'bg-amber-400 text-amber-950 font-bold'
                   : 'bg-[#EEF2F7] text-[#64748B] hover:text-[#3B82F6]'
@@ -180,7 +230,7 @@ export default function App() {
             {/* Emergency Hazard Alert */}
             <button
               aria-label="Emergency Hazard Alert"
-              className={`w-10 h-10 flex items-center justify-center rounded-2xl clay-pill relative active:scale-95 transition-all ${
+              className={`w-9 h-9 flex items-center justify-center rounded-2xl clay-pill relative active:scale-95 transition-all ${
                 emergencyAlertActive
                   ? 'bg-red-500 text-white animate-bounce'
                   : 'bg-[#FFE4E4] text-[#EF4444]'
@@ -194,9 +244,28 @@ export default function App() {
 
             {/* Profile Avatar & Tethering Modal Trigger */}
             <button
+              onClick={() => {
+                if (authUser) {
+                  api.signOut();
+                  setAuthUser(null);
+                  showToast('Signed out');
+                  if (authRequired) setShowLogin(true);
+                } else {
+                  setShowLogin(true);
+                }
+              }}
+              aria-label={authUser ? `Signed in as ${authUser.phoneMasked}. Sign out` : 'Sign in with phone'}
+              title={authUser ? `${authUser.phoneMasked} — tap to sign out` : 'Sign in'}
+              className={`w-9 h-9 rounded-2xl clay-pill flex flex-col items-center justify-center shadow-sm active:scale-95 transition-transform ${authUser ? 'bg-emerald-500 text-white' : 'bg-white text-slate-700'}`}
+              type="button"
+            >
+              <span className="material-symbols-outlined text-[16px] leading-none">{authUser ? 'verified_user' : 'login'}</span>
+              <span className="text-[7px] font-extrabold leading-none mt-0.5 uppercase">{authUser ? 'Me' : 'Login'}</span>
+            </button>
+            <button
               onClick={() => setShowUsbModal(true)}
               aria-label="Network & User Settings"
-              className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#3B82F6] to-[#60A5FA] clay-pill flex items-center justify-center ml-0.5 shadow-sm text-white active:scale-95 transition-transform"
+              className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-[#3B82F6] to-[#60A5FA] clay-pill flex items-center justify-center shadow-sm text-white active:scale-95 transition-transform"
               type="button"
             >
               <span className="material-symbols-outlined text-white text-[19px]">cable</span>
@@ -205,10 +274,28 @@ export default function App() {
         </div>
       </header>
 
+      {showLogin && (
+        <LoginSheet
+          required={authRequired}
+          onToast={showToast}
+          onClose={() => {
+            try { localStorage.setItem('roadbump_guest', '1'); } catch { /* ignore */ }
+            setShowLogin(false);
+          }}
+          onSignedIn={(user) => {
+            try { localStorage.removeItem('roadbump_guest'); } catch { /* ignore */ }
+            setAuthUser(user);
+            setShowLogin(false);
+            showToast(`✅ Signed in as ${user.phoneMasked}`);
+          }}
+        />
+      )}
+
       {/* Screen Container */}
       <main className="flex-1 w-full max-w-lg mx-auto">
         {activeTab === 'hud' && (
           <HudScreen
+            onToast={showToast}
             onNavigateMap={(pin) => {
               if (pin) setFocusedMapPin(pin);
               setActiveTab('map');
@@ -243,7 +330,7 @@ export default function App() {
 
       {/* ⚡ Multi-Phone Live Peer Hazard Alert Notification (Phone 1 -> Phone 2 Sync) */}
       {peerHazardAlert && (
-        <div className="fixed top-20 left-4 right-4 z-50 max-w-md mx-auto animate-bounceIn">
+        <div className="fixed below-header-safe left-4 right-4 z-50 max-w-md mx-auto animate-bounceIn">
           <div className="rounded-3xl p-4 bg-gradient-to-br from-red-600 via-orange-600 to-amber-600 text-white shadow-[0_12px_36px_rgba(239,68,68,0.55)] border-2 border-white flex flex-col gap-2.5">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5">
@@ -316,7 +403,7 @@ export default function App() {
 
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-20 left-4 right-4 z-50 max-w-sm mx-auto animate-slideDown">
+        <div className="fixed below-header-safe left-4 right-4 z-50 max-w-sm mx-auto animate-slideDown">
           <div className="clay-card rounded-2xl p-3.5 bg-white/95 backdrop-blur-md flex items-center gap-3 shadow-xl border border-white">
             <div className="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0">
               <span className="material-symbols-outlined text-[18px]">info</span>
@@ -425,6 +512,25 @@ export default function App() {
                 <span className="material-symbols-outlined text-[16px]">close</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={bgDetection}
+              onClick={toggleBackgroundDetection}
+              disabled={!isNative()}
+              className="clay-inset p-3 rounded-2xl flex items-center justify-between text-left disabled:opacity-50"
+            >
+              <span className="flex flex-col">
+                <span className="text-xs font-bold text-slate-700">Background detection</span>
+                <span className="text-[10px] text-slate-500">
+                  {isNative() ? 'Keeps detecting hazards with the screen off' : 'Available in the Android app'}
+                </span>
+              </span>
+              <span className={`w-10 h-6 rounded-full p-0.5 transition-colors ${bgDetection ? 'bg-emerald-500' : 'bg-slate-300'}`}>
+                <span className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${bgDetection ? 'translate-x-4' : ''}`} />
+              </span>
+            </button>
 
             <div className="clay-inset p-3 rounded-2xl flex flex-col gap-1.5 text-xs">
               <div className="flex items-center justify-between font-mono">

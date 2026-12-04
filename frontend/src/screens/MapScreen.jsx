@@ -798,7 +798,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
     : 75;
 
   return (
-    <div className="flex flex-col relative w-full pt-16 pb-28 min-h-screen animate-fadeIn select-none">
+    <div className="flex flex-col relative w-full screen-top-safe-map screen-bottom-safe min-h-screen animate-fadeIn select-none">
       {/* GOOGLE MAPS SEARCH BAR */}
       <div className="px-4 pt-3 pb-2 flex flex-col gap-2.5">
         <div className="flex items-center gap-2.5 bg-white rounded-full px-3.5 py-2.5 shadow-[0_2px_8px_rgba(0,0,0,0.18)] border border-slate-200/80">

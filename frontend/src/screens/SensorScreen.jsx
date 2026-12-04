@@ -127,7 +127,7 @@ export default function SensorScreen({ onToast }) {
   };
 
   return (
-    <div className="flex flex-col relative w-full pt-20 pb-28 min-h-screen px-4 gap-5 animate-fadeIn">
+    <div className="flex flex-col relative w-full screen-top-safe screen-bottom-safe min-h-screen px-4 gap-5 animate-fadeIn">
       {/* Header Breadcrumb & Subhead */}
       <div className="flex items-center justify-between mt-1">
         <div className="flex flex-col min-w-0">

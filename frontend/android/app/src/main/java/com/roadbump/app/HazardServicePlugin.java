@@ -1,0 +1,90 @@
+package com.roadbump.app;
+
+import android.Manifest;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.os.Build;
+
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+/**
+ * JS bridge for HazardDetectionService.
+ *   start({ apiBase, deviceId, token })  stop()  isRunning()
+ *   addListener('hazard', cb)  -> { type, confidence, latitude, longitude }
+ */
+@CapacitorPlugin(name = "HazardService")
+public class HazardServicePlugin extends Plugin {
+    private BroadcastReceiver receiver;
+
+    @Override
+    public void load() {
+        receiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context ctx, Intent i) {
+                JSObject d = new JSObject();
+                d.put("type", i.getStringExtra("type"));
+                d.put("confidence", i.getDoubleExtra("confidence", 0));
+                d.put("latitude", i.getDoubleExtra("latitude", 0));
+                d.put("longitude", i.getDoubleExtra("longitude", 0));
+                notifyListeners("hazard", d);
+            }
+        };
+        IntentFilter f = new IntentFilter(HazardDetectionService.ACTION_HAZARD);
+        ContextCompat.registerReceiver(getContext(), receiver, f, ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        try { getContext().unregisterReceiver(receiver); } catch (Exception ignored) { }
+    }
+
+    @PluginMethod
+    public void start(PluginCall call) {
+        Context ctx = getContext();
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            if (getActivity() != null) {
+                ActivityCompat.requestPermissions(getActivity(), new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, 7101);
+            }
+            call.reject("Location permission is needed for background detection. Allow it and try again.");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33 && getActivity() != null
+                && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(getActivity(), new String[]{Manifest.permission.POST_NOTIFICATIONS}, 7102);
+        }
+        ctx.getSharedPreferences(HazardDetectionService.PREFS, Context.MODE_PRIVATE).edit()
+            .putString("apiBase", call.getString("apiBase", ""))
+            .putString("deviceId", call.getString("deviceId", "android-service"))
+            .putString("token", call.getString("token", ""))
+            .apply();
+        ContextCompat.startForegroundService(ctx, new Intent(ctx, HazardDetectionService.class));
+        JSObject r = new JSObject();
+        r.put("running", true);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void stop(PluginCall call) {
+        getContext().stopService(new Intent(getContext(), HazardDetectionService.class));
+        JSObject r = new JSObject();
+        r.put("running", false);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void isRunning(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("running", HazardDetectionService.running);
+        call.resolve(r);
+    }
+}

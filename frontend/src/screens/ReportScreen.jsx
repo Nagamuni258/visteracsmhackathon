@@ -211,6 +211,10 @@ export default function ReportScreen({ onToast, onReportSubmitted, onNavigateToC
 
     try {
       const res = await api.createPin(approvedPinPayload);
+      if (res && res.success === false) {
+        onToast(`⚠️ ${res.message || 'Report rejected'}`);
+        return;
+      }
       const createdPin = res?.data || approvedPinPayload;
 
       onToast(`✅ Hazard APPROVED! Placing live pin at [${exactLat.toFixed(4)}°, ${exactLng.toFixed(4)}°]...`);
@@ -259,6 +263,10 @@ export default function ReportScreen({ onToast, onReportSubmitted, onNavigateToC
 
     try {
       const res = await api.createPin(civicPayload);
+      if (res && res.success === false) {
+        onToast(`⚠️ ${res.message || 'Report rejected'}`);
+        return;
+      }
       const createdTicket = res?.data || civicPayload;
 
       onToast(`🏛️ Converted to Civic Work Order #${createdTicket.id || 'RB-104'}! Dispatched to GHMC.`);
@@ -297,6 +305,10 @@ export default function ReportScreen({ onToast, onReportSubmitted, onNavigateToC
 
     try {
       const res = await api.createPin(pinPayload);
+      if (res && res.success === false) {
+        onToast(`⚠️ ${res.message || 'Report rejected'}`);
+        return;
+      }
       setBroadcastActive(true);
       onToast(`Hazard pin published to Map & Mesh!`);
       if (onReportSubmitted) onReportSubmitted(res.data);
@@ -310,7 +322,7 @@ export default function ReportScreen({ onToast, onReportSubmitted, onNavigateToC
   };
 
   return (
-    <div className="flex flex-col relative w-full pt-20 pb-28 min-h-screen px-4 max-w-lg mx-auto animate-fadeIn select-none">
+    <div className="flex flex-col relative w-full screen-top-safe screen-bottom-safe min-h-screen px-4 max-w-lg mx-auto animate-fadeIn select-none">
       {/* Hidden canvas for video frame snapping */}
       <canvas ref={canvasRef} className="hidden" />
 
