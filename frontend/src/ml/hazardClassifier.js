@@ -95,6 +95,10 @@ export function setHazardModel(m) {
   model = m;
 }
 
+export function getModelInfo() {
+  return model ? { dataSource: model.dataSource, testAccuracy: model.testAccuracy, trainedAt: model.trainedAt, classes: model.classes } : null;
+}
+
 export function isModelReady() {
   return !!model;
 }

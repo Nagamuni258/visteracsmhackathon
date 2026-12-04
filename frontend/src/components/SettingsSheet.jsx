@@ -8,9 +8,9 @@ const SETTINGS_KEY = 'roadbump_settings';
 
 export function loadSettings() {
   try {
-    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, thresholdG: 0.35, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
   } catch {
-    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10 };
+    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, thresholdG: 0.35 };
   }
 }
 
@@ -22,6 +22,7 @@ export function saveSettings(s) {
 export function applySettings(s) {
   sensorEngine.config.voiceAlerts = s.voiceAlerts;
   sensorEngine.config.speedGateKmH = s.speedGateKmH;
+  if (Number.isFinite(s.thresholdG)) sensorEngine.config.thresholdG = s.thresholdG;
 }
 
 function Row({ icon, title, subtitle, children, onClick, danger }) {

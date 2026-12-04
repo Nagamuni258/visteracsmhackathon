@@ -295,7 +295,7 @@ class SensorEngine {
     // Check Trigger: RMS threshold if configured (otherwise shake listener handles trigger)
     const now = Date.now();
     if (this.config.thresholdG > 0 && rms >= this.config.thresholdG && (now - this.lastTriggerTime > 1500) &&
-        this.passesSpeedGate('vibration')) {
+        (this.simulating || this.passesSpeedGate('vibration'))) {
       this.runMlInference(this.waveformBuffer, Math.max(1.0, rms));
     }
 

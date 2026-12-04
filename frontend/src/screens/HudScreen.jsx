@@ -252,7 +252,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
     const userHeading = sensorEngine.state.heading;
     let best = null;
     for (const p of pins || []) {
-      if (['flagged', 'faded'].includes(p.status)) continue;
+      if (['flagged', 'faded', 'resolved'].includes(p.status)) continue;
       if (!sameDirection(userHeading, p.heading)) continue; // opposite-lane report
       const dist = calculateDistanceMeters(userLocation.latitude, userLocation.longitude, p.latitude, p.longitude);
       if (dist > RADAR_RANGE_M) continue;

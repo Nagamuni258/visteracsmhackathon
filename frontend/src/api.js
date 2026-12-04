@@ -233,7 +233,8 @@ export const api = {
 
   approvePin: async (id) => {
     const res = await fetch(`${getApiBase()}/pins/${id}/approve`, {
-      method: 'PATCH'
+      method: 'PATCH',
+      headers: jsonHeaders()
     });
     return await res.json();
   },
@@ -267,20 +268,23 @@ export const api = {
   },
 
   aiAnalyzePin: async (id) => {
-    try {
-      const res = await fetch(`${getApiBase()}/pins/${id}/ai-analyze`, {
-        method: 'POST'
-      });
-      return await res.json();
-    } catch (e) {
-      console.warn('AI Analyze failed, using fallback:', e);
-      return {
-        success: true,
-        analysis: '• Risk Rating: High Incident Probability\n• Repair Allocation: GHMC Rapid Asphalt Patch Unit #4 (Cyberabad)\n• Triage SLA: 4 Hours Emergency Window',
-        recommendedTeam: 'GHMC Asphalt Unit #4',
-        priorityTier: 'P1-URGENT'
-      };
-    }
+    const res = await fetch(`${getApiBase()}/pins/${id}/ai-analyze`, { method: 'POST', headers: jsonHeaders() });
+    return await res.json();
+  },
+
+  // Admin: pending | dispatched | resolved | rejected
+  updateCivicStatus: async (id, civicStatus, note) => {
+    const res = await fetch(`${getApiBase()}/pins/${id}/civic`, {
+      method: 'PATCH', headers: jsonHeaders(), body: JSON.stringify({ civicStatus, note })
+    });
+    return await res.json();
+  },
+
+  // Admin CSV export (needs the auth header, so fetch it rather than opening a URL)
+  exportCsvBlob: async () => {
+    const res = await fetch(`${getApiBase()}/export/csv`, { headers: jsonHeaders() });
+    if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? 'Admin access required' : `Export failed (${res.status})`);
+    return await res.blob();
   },
 
   sendNotification: async (payload) => {
@@ -309,7 +313,7 @@ export const api = {
 
   getGoogleSheetsRecords: async () => {
     try {
-      const res = await fetch(`${getApiBase()}/google-sheets/records`);
+      const res = await fetch(`${getApiBase()}/google-sheets/records`, { headers: jsonHeaders() });
       return await res.json();
     } catch (e) {
       console.warn('Fetch Google Sheets records failed:', e);
@@ -319,7 +323,7 @@ export const api = {
 
   getGoogleSheetsTemplate: async () => {
     try {
-      const res = await fetch(`${getApiBase()}/google-sheets/template`);
+      const res = await fetch(`${getApiBase()}/google-sheets/template`, { headers: jsonHeaders() });
       return await res.json();
     } catch (e) {
       console.warn('Fetch Google Sheets template failed:', e);
