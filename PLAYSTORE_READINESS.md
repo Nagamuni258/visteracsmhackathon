@@ -28,9 +28,9 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 15 | Permission rationale screens (location, camera, notifications) before system prompts | ✅ native check/request plugin, rationale cards, blocked → Android settings; Fix buttons on HUD/Report |
 | 16 | Onboarding: what the app does, consent for location/background detection | ✅ 3-step intro (what it does, permissions, data consent stored with timestamp); replay from Settings |
 | 17 | Settings screen: alerts, quiet hours, speed gate, background detection, sign out, delete account, privacy | 🔧 Settings sheet done (account, delete, alerts, speed gate, background detection, privacy, hidden developer server URL); quiet-hours toggle still fixed at 22–05 |
-| 18 | Backend rate limiting + CORS allow-list + helmet headers | ⬜ |
-| 19 | Backend input validation on all write routes | 🔧 pins: type/severity/coords validated, client can no longer self-verify; other routes pending |
-| 20 | Server-side pagination / bounding-box query for pins | ⬜ |
+| 18 | Backend rate limiting + CORS allow-list + helmet headers | ✅ helmet headers, CORS allow-list (CORS_ORIGINS), per-IP/per-user limits on API, OTP, reports, votes, trips; SSE connection cap; generic 500s in production |
+| 19 | Backend input validation on all write routes | ✅ pins, votes, civic, notify, trips, query filters validated; unknown IDs no longer fall back to a random pin |
+| 20 | Server-side pagination / bounding-box query for pins | ✅ bounding-box (lat/lng/radius) + limit (max 2000); photos served from /api/pins/:id/photo instead of inline |
 | 21 | Offline map tiles / service worker | ⬜ |
 | 22 | Crash/error reporting (e.g. Sentry or Firebase Crashlytics) | ⬜ 🧑 account |
 | 23 | Automated tests (backend routes, classifier parity, UI smoke) + CI | ⬜ |

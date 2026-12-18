@@ -15,7 +15,7 @@ const SEVERITY_COLOR = { Critical: '#7f1d1d', Severe: '#ef4444', Moderate: '#f59
 const TYPE_LABEL = { pothole: 'Pothole', 'speed-breaker': 'Speed breaker', 'metal-plate': 'Metal plate' };
 const key = p => String(p?.id || p?._id || '');
 const fmtDate = iso => (iso ? new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
-const hasPhoto = p => typeof p?.photoUrl === 'string' && p.photoUrl.startsWith('data:image');
+const hasPhoto = p => !!p?.hasPhoto;
 
 // Priority: severity first, then community confirmations, then reports merged
 const priority = p => (SEVERITY_RANK[p.severity] || 0) * 100 + (p.confirmations || 0) * 5 + (p.reportCount || 1) - (p.rejections || 0) * 10;
@@ -133,7 +133,7 @@ export default function CivicScreen({ onToast, initialTicket, onNavigateToMap })
 
       {selected ? (
         <section className="bg-white rounded-3xl shadow-sm overflow-hidden">
-          {hasPhoto(selected) && <img src={selected.photoUrl} alt="Reported hazard" className="w-full aspect-[4/3] object-cover" />}
+          {hasPhoto(selected) && <img src={api.getPhotoUrl(key(selected))} alt="Reported hazard" className="w-full aspect-[4/3] object-cover" />}
           <div className="p-4 flex flex-col gap-3">
             <div className="flex items-start gap-3">
               <div className="flex-1 min-w-0">
@@ -209,7 +209,7 @@ export default function CivicScreen({ onToast, initialTicket, onNavigateToMap })
             <button key={key(p)} type="button" onClick={() => setSelectedId(key(p))}
               className="bg-white rounded-2xl p-3 flex items-center gap-3 text-left shadow-sm active:bg-slate-50">
               {hasPhoto(p)
-                ? <img src={p.photoUrl} alt="" className="w-14 h-14 rounded-xl object-cover shrink-0" />
+                ? <img src={api.getPhotoUrl(key(p))} alt="" loading="lazy" className="w-14 h-14 rounded-xl object-cover shrink-0" />
                 : <span className="w-14 h-14 rounded-xl shrink-0 flex items-center justify-center text-white" style={{ background: SEVERITY_COLOR[p.severity] || '#64748b' }}>
                     <span className="material-symbols-outlined">{p.source === 'camera_citizen' ? 'photo_camera' : 'sensors'}</span>
                   </span>}

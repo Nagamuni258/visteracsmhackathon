@@ -9,11 +9,56 @@ const { uploadPDFToGovernment } = require('./services/governmentUploadService');
 const { uploadReportToGoogleSheets, loadLocalSheetsRecords, getGoogleAppsScriptTemplate } = require('./services/googleSheetsService');
 require('dotenv').config();
 const otpAuth = require('./services/otpAuthService');
+const helmet = require('helmet');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 
 const app = express();
+app.disable('x-powered-by');
 const PORT = process.env.PORT || 5000;
+const IS_PROD = process.env.NODE_ENV === 'production';
 
-app.use(cors());
+// Behind a reverse proxy / load balancer, set TRUST_PROXY=1 so rate limits see the real client IP
+if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
+
+app.use(helmet({
+  contentSecurityPolicy: false,            // JSON API; the only HTML page is /privacy
+  crossOriginResourcePolicy: { policy: 'cross-origin' } // photos/PDFs are loaded by the app
+}));
+
+// CORS: the Android app's WebView origin plus anything listed in CORS_ORIGINS (comma separated).
+// Requests without an Origin header (native HTTP, curl, server-to-server) are allowed.
+const corsAllow = new Set([
+  'http://localhost', 'https://localhost', 'capacitor://localhost',
+  ...(process.env.CORS_ORIGINS || '').split(',').map(o => o.trim()).filter(Boolean)
+]);
+app.use(cors({
+  origin(origin, cb) {
+    if (!origin || corsAllow.has(origin)) return cb(null, true);
+    if (!IS_PROD && /^https?:\/\/(localhost|127\.0\.0\.1|\d+\.\d+\.\d+\.\d+)(:\d+)?$/.test(origin)) return cb(null, true);
+    return cb(null, false);
+  }
+}));
+
+function sendError(res, error) {
+  console.error('❌', error);
+  res.status(500).json({ success: false, error: IS_PROD ? 'Internal server error' : error.message });
+}
+
+// Rate limits (per IP; per signed-in user where it matters)
+const limiter = (windowMin, max, message, keyByUser = false) => rateLimit({
+  windowMs: windowMin * 60 * 1000,
+  limit: max,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) => (keyByUser && req.user ? `u:${req.user.sub}` : ipKeyGenerator(req.ip || '')),
+  handler: (req, res) => res.status(429).json({ success: false, code: 'rate_limited', message })
+});
+app.use('/api/', limiter(1, Number(process.env.RATE_LIMIT_PER_MIN) || 300, 'Too many requests. Slow down and try again in a minute.'));
+const otpRequestLimit = limiter(60, 10, 'Too many code requests from this network. Try again later.');
+const otpVerifyLimit = limiter(15, 30, 'Too many sign-in attempts. Try again later.');
+const reportLimit = limiter(10, 30, 'You are reporting very quickly. Wait a few minutes and try again.', true);
+const voteLimit = limiter(10, 60, 'Too many votes in a short time. Try again later.', true);
+
 // Photos arrive as base64 data URLs (often 100KB-2MB); the 100KB default rejected them with 413
 app.use(express.json({ limit: '12mb' }));
 app.use(otpAuth.attachUser);
@@ -22,11 +67,11 @@ app.use(otpAuth.attachUser);
 app.get('/api/auth/config', (req, res) => {
   res.json({ success: true, required: otpAuth.authRequired(), provider: otpAuth.provider(), user: req.user || null });
 });
-app.post('/api/auth/otp/request', async (req, res) => {
+app.post('/api/auth/otp/request', otpRequestLimit, async (req, res) => {
   const out = await otpAuth.requestOtp(req.body && req.body.phone);
   res.status(out.status).json(out.body);
 });
-app.post('/api/auth/otp/verify', (req, res) => {
+app.post('/api/auth/otp/verify', otpVerifyLimit, (req, res) => {
   const out = otpAuth.verifyOtp(req.body && req.body.phone, req.body && req.body.code);
   res.status(out.status).json(out.body);
 });
@@ -55,7 +100,7 @@ app.delete('/api/auth/me', async (req, res) => {
     console.log(`🗑️ Account deleted (${sub}): ${trips} trips, ${pinsAnonymised} reports anonymised, ${votesRemoved} votes detached`);
     res.json({ success: true, deleted: { trips, pinsAnonymised, votesRemoved } });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -94,7 +139,7 @@ function cleanTrip(body, user) {
   };
 }
 
-app.post('/api/trips', async (req, res) => {
+app.post('/api/trips', limiter(10, 30, 'Too many uploads. Try again later.', true), async (req, res) => {
   try {
     const trip = cleanTrip(req.body || {}, req.user);
     if (tripsCollection) {
@@ -105,7 +150,7 @@ app.post('/api/trips', async (req, res) => {
     broadcastEvent('trip_recorded', { tripId: trip.tripId, distanceM: trip.distanceM, durationS: trip.durationS });
     res.status(201).json({ success: true, data: { tripId: trip.tripId, pointCount: trip.pointCount } });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -121,7 +166,7 @@ app.get('/api/trips', async (req, res) => {
     }
     res.json({ success: true, data: list });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -151,6 +196,8 @@ function hammingHex(a, b) {
 const sseClients = new Set();
 
 function broadcastEvent(eventType, payload) {
+  // Live events never carry private fields or inline photos
+  if (payload && payload.pin) payload = { ...payload, pin: publicPin(payload.pin) };
   const eventString = `event: ${eventType}\ndata: ${JSON.stringify(payload)}\n\n`;
   for (const client of sseClients) {
     try {
@@ -162,12 +209,13 @@ function broadcastEvent(eventType, payload) {
 }
 
 // GET /api/events - Real-time SSE stream for multi-device sync
+const MAX_SSE_CLIENTS = Number(process.env.MAX_SSE_CLIENTS) || 1000;
 app.get('/api/events', (req, res) => {
+  if (sseClients.size >= MAX_SSE_CLIENTS) return res.status(503).json({ success: false, message: 'Live updates are busy; the app will poll instead.' });
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
-    'Connection': 'keep-alive',
-    'Access-Control-Allow-Origin': '*'
+    'Connection': 'keep-alive'
   });
 
   res.write(`data: ${JSON.stringify({ type: 'connected', clients: sseClients.size + 1, time: new Date().toISOString() })}\n\n`);
@@ -429,7 +477,17 @@ app.get('/api/locations', (req, res) => {
 function toPinDoc(doc) {
   if (!doc) return null;
   const { _id, ...rest } = doc;
-  return { id: _id.toString(), ...rest };
+  return { id: _id ? _id.toString() : rest.id, ...rest };
+}
+
+// What any client may see about a pin. Voter device IDs and reporter IDs are private;
+// photos are served separately from /api/pins/:id/photo so lists stay small.
+function publicPin(pin, { includePhoto = false } = {}) {
+  if (!pin) return null;
+  const { voters, reporterId, approvedBy, civicUpdatedBy, photoHash, ...rest } = pin;
+  const hasPhoto = typeof rest.photoUrl === 'string' && rest.photoUrl.length > 0;
+  if (!includePhoto) delete rest.photoUrl;
+  return { ...rest, hasPhoto };
 }
 
 // Helper to safely find a document by MongoDB _id or string id or demo fallback
@@ -443,12 +501,8 @@ async function findHazardDoc(id) {
       // ignore
     }
   }
-  if (!doc && id) {
-    doc = await hazardsCollection.findOne({ id: id });
-  }
-  // Graceful fallback for demo IDs (e.g. 'p1', 'sample-pin-1')
-  if (!doc) {
-    doc = await hazardsCollection.findOne({ status: 'provisional' }) || await hazardsCollection.findOne({});
+  if (!doc && typeof id === 'string' && id.length <= 64) {
+    doc = await hazardsCollection.findOne({ id });
   }
   return doc;
 }
@@ -456,54 +510,58 @@ async function findHazardDoc(id) {
 // GET /api/pins - Get all hazard pins (optional filter by status or location)
 app.get('/api/pins', async (req, res) => {
   try {
-    const { status, type, lat, lng, radius } = req.query;
-    let filter = {};
+    const str = v => (typeof v === 'string' ? v.slice(0, 32) : undefined);
+    const num = v => (v === undefined || v === '' ? NaN : Number(v));
+    const status = str(req.query.status);
+    const type = str(req.query.type);
+    const lat = num(req.query.lat), lng = num(req.query.lng);
+    const radiusKm = Math.min(Math.max(num(req.query.radius) || 0, 0), 200); // cap at 200 km
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 1000, 1), 2000);
 
+    const filter = {};
     if (status) filter.status = status;
     if (type) filter.type = type;
-    if (lat && lng && radius) {
-      // Simple bounding box approximation (for demo)
-      const rad = parseFloat(radius) / 111.32; // approx degrees per km
-      const latF = parseFloat(lat);
-      const lngF = parseFloat(lng);
-      filter.$and = [
-        { latitude: { $gte: latF - rad, $lte: latF + rad } },
-        { longitude: { $gte: lngF - rad, $lte: lngF + rad } }
-      ];
+    if (Number.isFinite(lat) && Number.isFinite(lng) && radiusKm > 0) {
+      const dLat = radiusKm / 111.32;
+      const dLng = radiusKm / (111.32 * Math.max(Math.cos((lat * Math.PI) / 180), 0.01));
+      filter.latitude = { $gte: lat - dLat, $lte: lat + dLat };
+      filter.longitude = { $gte: lng - dLng, $lte: lng + dLng };
     }
 
-    let cursor;
+    let results;
     if (hazardsCollection) {
-      cursor = hazardsCollection.find(filter).sort({ createdAt: -1 });
+      results = (await hazardsCollection.find(filter).sort({ createdAt: -1 }).limit(limit).toArray()).map(toPinDoc);
     } else {
-      // in-memory filter
-      let filtered = pins;
-      if (status) filtered = filtered.filter(p => p.status === status);
-      if (type) filtered = filtered.filter(p => p.type === type);
-      if (lat && lng && radius) {
-        const rad = parseFloat(radius) / 111.32;
-        const latF = parseFloat(lat);
-        const lngF = parseFloat(lng);
-        filtered = filtered.filter(p =>
-          Math.abs(p.latitude - latF) <= rad &&
-          Math.abs(p.longitude - lngF) <= rad
-        );
-      }
-      // sort by createdAt descending
-      filtered.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-      cursor = filtered;
+      results = pins.filter(p => Object.entries(filter).every(([k, v]) =>
+        typeof v === 'object' ? p[k] >= v.$gte && p[k] <= v.$lte : p[k] === v))
+        .sort((x, y) => new Date(y.createdAt) - new Date(x.createdAt))
+        .slice(0, limit);
     }
-
-    const results = await cursor.toArray();
-    const pinsOut = results.map(toPinDoc);
+    const pinsOut = results.map(p => publicPin(p));
     res.json({ success: true, count: pinsOut.length, data: pinsOut });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
+  }
+});
+
+// Photo for one pin (decoded from the stored data URL)
+app.get('/api/pins/:id/photo', async (req, res) => {
+  try {
+    const doc = hazardsCollection ? await findHazardDoc(req.params.id) : pins.find(p => p.id === req.params.id);
+    const url = doc && doc.photoUrl;
+    if (!url) return res.status(404).json({ success: false, message: 'No photo' });
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(url);
+    if (!m) return res.redirect(url);
+    res.set('Content-Type', m[1]);
+    res.set('Cache-Control', 'public, max-age=86400');
+    res.send(Buffer.from(m[2], 'base64'));
+  } catch (error) {
+    sendError(res, error);
   }
 });
 
 // POST /api/pins - Report / Create new hazard pin
-app.post('/api/pins', otpAuth.requireUserIfEnabled, async (req, res) => {
+app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res) => {
   try {
     const {
       type = 'pothole',
@@ -567,7 +625,7 @@ app.post('/api/pins', otpAuth.requireUserIfEnabled, async (req, res) => {
           mergedPin = dup;
         }
         broadcastEvent('hazard_status_changed', { pin: mergedPin });
-        return res.status(200).json({ success: true, merged: true, message: 'Merged with existing hazard within 50m', data: mergedPin });
+        return res.status(200).json({ success: true, merged: true, message: 'Merged with existing hazard within 50m', data: publicPin(mergedPin) });
       }
     }
 
@@ -643,7 +701,6 @@ app.post('/api/pins', otpAuth.requireUserIfEnabled, async (req, res) => {
       address: newPin.address,
       speed: newPin.speed,
       source: newPin.source,
-      photoUrl: newPin.photoUrl,
       timestamp: newPin.createdAt
     };
 
@@ -662,9 +719,9 @@ app.post('/api/pins', otpAuth.requireUserIfEnabled, async (req, res) => {
       }).catch(err => console.warn('Background Sheets sync note:', err.message));
     }
 
-    res.status(201).json({ success: true, message: 'Hazard registered', data: savedPin, impact: impactData });
+    res.status(201).json({ success: true, message: 'Hazard registered', data: publicPin(savedPin), impact: impactData });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -733,9 +790,9 @@ app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
     // ⚡ Real-Time Multi-Device Broadcast
     broadcastEvent('hazard_approved', { pin: updatedPin });
 
-    res.json({ success: true, message: 'Pin approved and broadcasted', data: updatedPin });
+    res.json({ success: true, message: 'Pin approved and broadcasted', data: publicPin(updatedPin) });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -744,7 +801,7 @@ app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
 // ==========================================
 
 // POST /api/pins/:id/feedback - Cast positive or negative confirmation vote
-app.post('/api/pins/:id/feedback', otpAuth.requireUserIfEnabled, async (req, res) => {
+app.post('/api/pins/:id/feedback', voteLimit, otpAuth.requireUserIfEnabled, async (req, res) => {
   try {
     const { id } = req.params;
     const { vote } = req.body; // 'confirm' (thumbs up) or 'reject' (thumbs down)
@@ -767,7 +824,7 @@ app.post('/api/pins/:id/feedback', otpAuth.requireUserIfEnabled, async (req, res
       const pinDoc = await findHazardDoc(id);
       if (!pinDoc) return res.status(404).json({ success: false, message: 'Pin not found' });
       if (deviceId && (pinDoc.voters || []).includes(deviceId)) {
-        return res.status(409).json({ success: false, message: 'This device already voted on this hazard', data: toPinDoc(pinDoc) });
+        return res.status(409).json({ success: false, message: 'This device already voted on this hazard', data: publicPin(toPinDoc(pinDoc)) });
       }
 
       const confirmations = (pinDoc.confirmations || 0) + (vote === 'confirm' ? 1 : 0);
@@ -794,7 +851,7 @@ app.post('/api/pins/:id/feedback', otpAuth.requireUserIfEnabled, async (req, res
       const index = pins.findIndex(p => p.id === id);
       if (index === -1) return res.status(404).json({ success: false, message: 'Pin not found' });
       if (deviceId && (pins[index].voters || []).includes(deviceId)) {
-        return res.status(409).json({ success: false, message: 'This device already voted on this hazard', data: pins[index] });
+        return res.status(409).json({ success: false, message: 'This device already voted on this hazard', data: publicPin(pins[index]) });
       }
       if (deviceId) pins[index].voters = [...(pins[index].voters || []), deviceId];
 
@@ -814,10 +871,10 @@ app.post('/api/pins/:id/feedback', otpAuth.requireUserIfEnabled, async (req, res
     res.json({
       success: true,
       message: `Vote recorded (${vote})`,
-      data: updatedPin
+      data: publicPin(updatedPin)
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -828,7 +885,13 @@ app.post('/api/pins/:id/feedback', otpAuth.requireUserIfEnabled, async (req, res
 // POST /api/notify - Send direct FCM notification test
 app.post('/api/notify', otpAuth.requireAdmin, async (req, res) => {
   try {
-    const { title, body, topic, data } = req.body;
+    const { title, body, topic, data } = req.body || {};
+    if (typeof title !== 'string' || typeof body !== 'string' || !title.trim() || title.length > 100 || body.length > 500) {
+      return res.status(400).json({ success: false, message: 'title (≤100 chars) and body (≤500 chars) are required' });
+    }
+    if (topic !== undefined && !/^[a-zA-Z0-9_-]{1,64}$/.test(String(topic))) {
+      return res.status(400).json({ success: false, message: 'Invalid topic' });
+    }
     if (!messaging) {
       return res.json({
         success: true,
@@ -846,7 +909,7 @@ app.post('/api/notify', otpAuth.requireAdmin, async (req, res) => {
 
     res.json({ success: true, messageId: response });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -1013,7 +1076,7 @@ app.get('/api/pins/:id/report', async (req, res) => {
       })();
     }
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -1043,7 +1106,7 @@ app.get('/api/export/csv', otpAuth.requireAdmin, async (req, res) => {
     res.setHeader('Content-Disposition', 'attachment; filename="roadbump-hazards.csv"');
     res.send(csvContent);
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -1145,7 +1208,7 @@ app.post('/api/pins/:id/google-sheets', otpAuth.requireAdmin, async (req, res) =
     doc.end();
 
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -1160,7 +1223,7 @@ app.get('/api/google-sheets/records', otpAuth.requireAdmin, (req, res) => {
       webhookConfigured: Boolean(process.env.GOOGLE_SHEETS_WEBHOOK_URL)
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -1181,7 +1244,7 @@ app.get('/api/google-sheets/template', otpAuth.requireAdmin, (req, res) => {
       script: script
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -1245,7 +1308,7 @@ app.get('/api/stats', otpAuth.requireAdmin, async (req, res) => {
 
     res.json({ success: true, data: stats });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -1285,7 +1348,7 @@ app.post('/api/pins/:id/ai-analyze', otpAuth.requireAdmin, async (req, res) => {
     }
     res.json({ success: true, hazardId: String(pin.id || pin._id), analysis });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 
@@ -1314,9 +1377,9 @@ app.patch('/api/pins/:id/civic', otpAuth.requireAdmin, async (req, res) => {
       updated = doc;
     }
     broadcastEvent('hazard_status_changed', { pin: updated });
-    res.json({ success: true, data: updated });
+    res.json({ success: true, data: publicPin(updated) });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendError(res, error);
   }
 });
 

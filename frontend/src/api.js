@@ -248,6 +248,7 @@ export const api = {
     return await res.json();
   },
 
+  getPhotoUrl: (id) => `${getApiBase()}/pins/${id}/photo`,
   getReportPdfUrl: (id) => `${getApiBase()}/pins/${id}/report`,
   getExportCsvUrl: () => `${getApiBase()}/export/csv`,
 
