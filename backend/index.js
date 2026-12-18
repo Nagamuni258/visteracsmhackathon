@@ -312,10 +312,12 @@ try {
   console.warn('⚠️ Firebase Admin init skipped or failed:', err.message);
 }
 
-// Connect to MongoDB on startup
-connectToMongo().catch(() => {
-  console.log('⚠️ Continuing with in-memory store only.');
-}).finally(() => startExpirationCron());
+// Connect to MongoDB on startup (skipped when the app is imported by tests)
+if (require.main === module) {
+  connectToMongo().catch(() => {
+    console.log('⚠️ Continuing with in-memory store only.');
+  }).finally(() => startExpirationCron());
+}
 
 // ==========================================
 // CRON JOB: Auto-expire unverified pins after 7 days
@@ -492,7 +494,7 @@ function publicPin(pin, { includePhoto = false } = {}) {
 
 // Helper to safely find a document by MongoDB _id or string id or demo fallback
 async function findHazardDoc(id) {
-  if (!hazardsCollection) return null;
+  if (!hazardsCollection) return pins.find(p => p.id === id) || null; // in-memory mode
   let doc = null;
   if (id && ObjectId.isValid(id)) {
     try {
@@ -1436,28 +1438,49 @@ app.use((req, res, next) => {
   next();
 });
 
-// Start Server listening on all network interfaces (0.0.0.0)
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`🚀 RoadBump Server is running on all interfaces: http://0.0.0.0:${PORT}`);
-});
+function startServer() {
+  // Start Server listening on all network interfaces (0.0.0.0)
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`🚀 RoadBump Server is running on all interfaces: http://0.0.0.0:${PORT}`);
+  });
 
-// Port 80 listener so http://172.16.2.161 (without port number) opens RoadBump immediately
-try {
-  const http80 = express();
-  http80.use(cors());
-  if (fs.existsSync(distPath)) {
-    http80.use(express.static(distPath));
-  }
-  http80.use((req, res) => {
-    const indexPath = path.join(__dirname, '../frontend/dist/index.html');
-    if (fs.existsSync(indexPath)) {
-      return res.sendFile(indexPath);
+  // Port 80 listener so http://172.16.2.161 (without port number) opens RoadBump immediately
+  // Development convenience only: serve the web build on port 80 of the LAN IP
+  if (!IS_PROD && process.env.ENABLE_PORT80 !== 'false') try {
+    const http80 = express();
+    http80.use(cors());
+    if (fs.existsSync(distPath)) {
+      http80.use(express.static(distPath));
     }
-    res.redirect(`http://${req.hostname}:${PORT}${req.url}`);
-  });
-  http80.listen(80, '0.0.0.0', () => {
-    console.log(`🌐 Port 80 HTTP server active: http://0.0.0.0/ serving RoadBump`);
-  }).on('error', (e) => {
-    console.log('Port 80 notice:', e.message);
-  });
-} catch (_) {}
+    http80.use((req, res) => {
+      const indexPath = path.join(__dirname, '../frontend/dist/index.html');
+      if (fs.existsSync(indexPath)) {
+        return res.sendFile(indexPath);
+      }
+      res.redirect(`http://${req.hostname}:${PORT}${req.url}`);
+    });
+    http80.listen(80, '0.0.0.0', () => {
+      console.log(`🌐 Port 80 HTTP server active: http://0.0.0.0/ serving RoadBump`);
+    }).on('error', (e) => {
+      console.log('Port 80 notice:', e.message);
+    });
+  } catch (_) {}
+}
+
+if (require.main === module) startServer();
+
+// For tests: the Express app without network listeners or a database
+module.exports = {
+  app,
+  expireStalePins,
+  _testing: {
+    distanceMeters,
+    headingDiff,
+    // In-memory only: backdate a pin to test the 7-day fade
+    agePin(id, days) {
+      const p = pins.find(x => x.id === id);
+      if (p) p.createdAt = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
+      return !!p;
+    }
+  }
+};

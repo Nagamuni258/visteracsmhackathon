@@ -1,0 +1,223 @@
+// API tests: run with `npm test` (node:test, no extra dependencies).
+// The app is imported without MongoDB, so everything runs on the in-memory store.
+process.env.NODE_ENV = 'test';
+process.env.ADMIN_API_KEY = 'test-admin-key';
+process.env.ADMIN_PHONES = '+919000000099';
+process.env.OTP_PROVIDER = 'dev';
+process.env.AUTH_SECRET = 'test-secret';
+process.env.GOOGLE_SHEETS_AUTO_UPLOAD_ENABLED = 'false';
+process.env.GOVERNMENT_API_AUTO_UPLOAD_ENABLED = 'false';
+process.env.RATE_LIMIT_PER_MIN = '100000';
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { app, expireStalePins, _testing } = require('../index.js');
+
+let server, base;
+const ADMIN = { 'x-admin-key': 'test-admin-key' };
+const PRIVATE_FIELDS = ['voters', 'reporterId', 'photoUrl', 'photoHash', 'approvedBy'];
+
+async function call(method, path, { body, headers = {} } = {}) {
+  const res = await fetch(base + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: res.status, body: json, headers: res.headers, text };
+}
+
+// Unique coordinates per test so duplicate-merging never links unrelated tests
+let seq = 0;
+const spot = () => { seq += 1; return { latitude: 20 + seq * 0.01, longitude: 80 + seq * 0.01 }; };
+const newPin = async (extra = {}) => (await call('POST', '/api/pins', { body: { type: 'pothole', severity: 'Severe', ...spot(), ...extra } })).body.data;
+
+async function signIn(phone) {
+  const r = await call('POST', '/api/auth/otp/request', { body: { phone } });
+  assert.equal(r.status, 200);
+  const v = await call('POST', '/api/auth/otp/verify', { body: { phone, code: r.body.devCode } });
+  assert.equal(v.status, 200);
+  return { user: v.body.user, auth: { Authorization: `Bearer ${v.body.token}` } };
+}
+
+before(async () => {
+  await new Promise(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => new Promise(resolve => server.close(resolve)));
+
+test('health endpoint', async () => {
+  const r = await call('GET', '/api/health');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.status, 'ok');
+});
+
+test('security headers are set and x-powered-by is hidden', async () => {
+  const r = await call('GET', '/api/health');
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(r.headers.get('x-powered-by'), null);
+});
+
+test('CORS allows the app origin and refuses unknown websites', async () => {
+  const ok = await fetch(base + '/api/health', { headers: { Origin: 'http://localhost' } });
+  assert.equal(ok.headers.get('access-control-allow-origin'), 'http://localhost');
+  const evil = await fetch(base + '/api/health', { headers: { Origin: 'https://evil.example' } });
+  assert.equal(evil.headers.get('access-control-allow-origin'), null);
+});
+
+test('report validation rejects bad type, severity and coordinates', async () => {
+  assert.equal((await call('POST', '/api/pins', { body: { ...spot(), type: 'banana', severity: 'Severe' } })).status, 400);
+  assert.equal((await call('POST', '/api/pins', { body: { ...spot(), type: 'pothole', severity: 'Huge' } })).status, 400);
+  assert.equal((await call('POST', '/api/pins', { body: { latitude: 200, longitude: 10, type: 'pothole', severity: 'Minor' } })).status, 400);
+});
+
+test('clients cannot mark their own report verified', async () => {
+  const pin = await newPin({ status: 'verified', confirmations: 50 });
+  assert.equal(pin.status, 'provisional');
+  assert.equal(pin.confirmations, 1);
+});
+
+test('responses never expose private fields', async () => {
+  const pin = await newPin({ photoUrl: 'data:image/jpeg;base64,/9j/2Q==', deviceId: 'secret-device' });
+  for (const f of PRIVATE_FIELDS) assert.ok(!(f in pin), `create leaked ${f}`);
+  assert.equal(pin.hasPhoto, true);
+  await call('POST', `/api/pins/${pin.id}/feedback`, { body: { vote: 'confirm', deviceId: 'secret-device-2' } });
+  const list = await call('GET', '/api/pins');
+  assert.ok(!list.text.includes('secret-device'), 'device IDs leaked in list');
+  for (const p of list.body.data) for (const f of PRIVATE_FIELDS) assert.ok(!(f in p), `list leaked ${f}`);
+});
+
+test('photo is served from its own endpoint', async () => {
+  const pin = await newPin({ photoUrl: 'data:image/jpeg;base64,/9j/2Q==' });
+  const res = await fetch(`${base}/api/pins/${pin.id}/photo`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'image/jpeg');
+  assert.equal((await fetch(`${base}/api/pins/${(await newPin()).id}/photo`)).status, 404);
+});
+
+test('reusing the same photo is rejected', async () => {
+  await newPin({ photoHash: '0123456789abcdef' });
+  const again = await call('POST', '/api/pins', { body: { type: 'pothole', severity: 'Minor', ...spot(), photoHash: '0123456789abcdee' } });
+  assert.equal(again.status, 409);
+  assert.equal(again.body.code, 'duplicate_photo');
+});
+
+test('reports within 50 m merge only when travelling the same way', async () => {
+  const s = spot();
+  const first = (await call('POST', '/api/pins', { body: { type: 'pothole', severity: 'Severe', ...s, heading: 90 } })).body.data;
+  const same = await call('POST', '/api/pins', { body: { type: 'pothole', severity: 'Severe', latitude: s.latitude + 0.0001, longitude: s.longitude, heading: 100 } });
+  assert.equal(same.body.merged, true);
+  assert.equal(same.body.data.id, first.id);
+  const opposite = await call('POST', '/api/pins', { body: { type: 'pothole', severity: 'Severe', latitude: s.latitude + 0.0001, longitude: s.longitude, heading: 270 } });
+  assert.ok(!opposite.body.merged);
+});
+
+test('community votes: 3 confirms verify, one vote per device, 2 rejects flag', async () => {
+  const pin = await newPin();
+  for (const d of ['a', 'b']) await call('POST', `/api/pins/${pin.id}/feedback`, { body: { vote: 'confirm', deviceId: d } });
+  const dup = await call('POST', `/api/pins/${pin.id}/feedback`, { body: { vote: 'confirm', deviceId: 'a' } });
+  assert.equal(dup.status, 409);
+  const third = await call('POST', `/api/pins/${pin.id}/feedback`, { body: { vote: 'confirm', deviceId: 'c' } });
+  assert.equal(third.body.data.status, 'verified');
+
+  const other = await newPin();
+  for (const d of ['x', 'y']) await call('POST', `/api/pins/${other.id}/feedback`, { body: { vote: 'reject', deviceId: d } });
+  const list = (await call('GET', '/api/pins')).body.data;
+  assert.equal(list.find(p => p.id === other.id).status, 'flagged');
+});
+
+test('unknown pin IDs return 404 instead of touching another pin', async () => {
+  assert.equal((await call('POST', '/api/pins/no-such-pin/feedback', { body: { vote: 'confirm', deviceId: 'z' } })).status, 404);
+  assert.equal((await call('PATCH', '/api/pins/no-such-pin/civic', { body: { civicStatus: 'resolved' }, headers: ADMIN })).status, 404);
+});
+
+test('pin list supports bounding box and limit', async () => {
+  const pin = await newPin();
+  const near = await call('GET', `/api/pins?lat=${pin.latitude}&lng=${pin.longitude}&radius=1`);
+  assert.ok(near.body.data.some(p => p.id === pin.id));
+  const far = await call('GET', '/api/pins?lat=-40&lng=-70&radius=1');
+  assert.equal(far.body.count, 0);
+  assert.equal((await call('GET', '/api/pins?limit=1')).body.count, 1);
+});
+
+test('admin routes need an admin', async () => {
+  const pin = await newPin();
+  const routes = [['PATCH', `/api/pins/${pin.id}/approve`], ['GET', '/api/export/csv'], ['GET', '/api/stats'], ['PATCH', `/api/pins/${pin.id}/civic`]];
+  for (const [m, path] of routes) {
+    assert.equal((await call(m, path, { body: m === 'GET' ? undefined : { civicStatus: 'resolved' } })).status, 401, `${m} ${path}`);
+  }
+  const citizen = await signIn('+919000000011');
+  assert.equal((await call('GET', '/api/export/csv', { headers: citizen.auth })).status, 403);
+});
+
+test('civic workflow: approve, resolve, reject, validation', async () => {
+  const pin = await newPin();
+  const approved = await call('PATCH', `/api/pins/${pin.id}/approve`, { headers: ADMIN });
+  assert.equal(approved.body.data.status, 'verified');
+  assert.equal(approved.body.data.civicStatus, 'dispatched');
+  assert.equal(approved.body.data.confirmations, 1, 'approve must not invent confirmations');
+
+  const resolved = await call('PATCH', `/api/pins/${pin.id}/civic`, { headers: ADMIN, body: { civicStatus: 'resolved', note: 'patched' } });
+  assert.equal(resolved.body.data.status, 'resolved');
+  assert.equal(resolved.body.data.civicNote, 'patched');
+
+  const rejected = await call('PATCH', `/api/pins/${(await newPin()).id}/civic`, { headers: ADMIN, body: { civicStatus: 'rejected' } });
+  assert.equal(rejected.body.data.status, 'flagged');
+
+  assert.equal((await call('PATCH', `/api/pins/${pin.id}/civic`, { headers: ADMIN, body: { civicStatus: 'bogus' } })).status, 400);
+});
+
+test('AI triage reports honestly when no AI service is reachable', async () => {
+  process.env.LLM_API_URL = 'http://127.0.0.1:9/v1/chat/completions';
+  const r = await call('POST', `/api/pins/${(await newPin()).id}/ai-analyze`, { headers: ADMIN });
+  assert.equal(r.status, 503);
+  assert.equal(r.body.success, false);
+});
+
+test('OTP sign-in: wrong code fails, right code signs in, admins get the admin role', async () => {
+  const req = await call('POST', '/api/auth/otp/request', { body: { phone: '+919000000012' } });
+  assert.match(req.body.devCode, /^\d{6}$/);
+  const wrongCode = req.body.devCode === '000000' ? '111111' : '000000';
+  assert.equal((await call('POST', '/api/auth/otp/verify', { body: { phone: '+919000000012', code: wrongCode } })).status, 401);
+  const ok = await call('POST', '/api/auth/otp/verify', { body: { phone: '+919000000012', code: req.body.devCode } });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.user.role, 'citizen');
+  assert.ok(!JSON.stringify(ok.body.user).includes('9000000012'), 'full phone number must not be returned');
+
+  const admin = await signIn('+919000000099');
+  assert.equal(admin.user.role, 'admin');
+  assert.equal((await call('GET', '/api/auth/me', { headers: { Authorization: 'Bearer forged.token' } })).status, 401);
+});
+
+test('OTP resend is throttled', async () => {
+  assert.equal((await call('POST', '/api/auth/otp/request', { body: { phone: '+919000000013' } })).status, 200);
+  assert.equal((await call('POST', '/api/auth/otp/request', { body: { phone: '+919000000013' } })).status, 429);
+});
+
+test('trips are private to their owner and removed on account deletion', async () => {
+  const me = await signIn('+919000000014');
+  const save = await call('POST', '/api/trips', { headers: me.auth, body: { id: 'trip-1', deviceId: 'dev-1', distanceM: 1200, points: [{ t: 1, lat: 17, lng: 78 }] } });
+  assert.equal(save.status, 201);
+  assert.equal((await call('GET', '/api/trips', { headers: me.auth })).body.data.length, 1);
+  const stranger = await signIn('+919000000015');
+  assert.equal((await call('GET', '/api/trips', { headers: stranger.auth })).body.data.length, 0);
+
+  assert.equal((await call('DELETE', '/api/auth/me')).status, 401);
+  const del = await call('DELETE', '/api/auth/me', { headers: me.auth });
+  assert.equal(del.body.deleted.trips, 1);
+  assert.equal((await call('GET', '/api/trips', { headers: me.auth })).body.data.length, 0);
+});
+
+test('unconfirmed reports fade after 7 days, verified ones do not', async () => {
+  const stale = await newPin();
+  const verified = await newPin();
+  await call('PATCH', `/api/pins/${verified.id}/approve`, { headers: ADMIN });
+  assert.ok(_testing.agePin(stale.id, 8));
+  assert.ok(_testing.agePin(verified.id, 8));
+  await expireStalePins();
+  const list = (await call('GET', '/api/pins?limit=2000')).body.data;
+  assert.equal(list.find(p => p.id === stale.id).status, 'faded');
+  assert.equal(list.find(p => p.id === verified.id).status, 'verified');
+});
