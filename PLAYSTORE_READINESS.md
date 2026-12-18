@@ -31,7 +31,7 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 18 | Backend rate limiting + CORS allow-list + helmet headers | ✅ helmet headers, CORS allow-list (CORS_ORIGINS), per-IP/per-user limits on API, OTP, reports, votes, trips; SSE connection cap; generic 500s in production |
 | 19 | Backend input validation on all write routes | ✅ pins, votes, civic, notify, trips, query filters validated; unknown IDs no longer fall back to a random pin |
 | 20 | Server-side pagination / bounding-box query for pins | ✅ bounding-box (lat/lng/radius) + limit (max 2000); photos served from /api/pins/:id/photo instead of inline |
-| 21 | Offline map tiles / service worker | ⬜ |
+| 21 | Offline map tiles / service worker | ✅ viewed tiles cached (3,000 max, 30-day refresh); 'save area' when a bulk-allowed provider is set via VITE_TILE_URL; Google tiles removed (ToS) in favour of OSM with attribution |
 | 22 | Crash/error reporting (e.g. Sentry or Firebase Crashlytics) | ⬜ 🧑 account |
 | 23 | Automated tests (backend routes, classifier parity, UI smoke) + CI | ✅ 19 backend API tests + 7 classifier tests (`npm test`); GitHub Actions: backend, frontend lint/test/build, Python parity, Android debug APK |
 | 24 | Accessibility pass (labels, contrast, touch targets, font scaling) | ✅ pinch-zoom allowed, follows Android font size (≤130%), icon glyphs hidden from TalkBack, labelled map pins, 48px header targets, contrast and ≥10px text, announced messages, selected-tab state, focus ring; not yet audited with TalkBack on a device |

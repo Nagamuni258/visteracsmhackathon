@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import L from 'leaflet';
 import { api, HYD_DEFAULT_COORDS } from '../api';
+import { createTileLayer, TILE_PROVIDERS, DEFAULT_PROVIDER, downloadArea, countAreaTiles } from '../utils/tileCache';
 
 // Haversine distance calculator in meters
 function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
@@ -25,36 +26,6 @@ function formatDistance(meters) {
   return `${(m / 1000).toFixed(1)}km`;
 }
 
-const FREE_MAP_PROVIDERS = {
-  roadmap: {
-    name: 'Google Map',
-    url: 'https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-    subdomains: '0123',
-    maxZoom: 20,
-    attribution: 'Map data ©2026 Google'
-  },
-  satellite: {
-    name: 'Google Satellite (Hybrid)',
-    url: 'https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-    subdomains: '0123',
-    maxZoom: 20,
-    attribution: 'Imagery ©2026 Google, Maxar'
-  },
-  terrain: {
-    name: 'Google Terrain',
-    url: 'https://mt{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}',
-    subdomains: '0123',
-    maxZoom: 20,
-    attribution: 'Map data ©2026 Google'
-  },
-  osm: {
-    name: 'OpenStreetMap Streets',
-    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-    subdomains: 'abc',
-    maxZoom: 19,
-    attribution: '© OpenStreetMap contributors'
-  }
-};
 
 // Claude Live Map Severity Palette
 const SEVERITY_COLORS = {
@@ -157,7 +128,9 @@ function useChromeInsets() {
 
 export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
   const [activeFilter, setActiveFilter] = useState('all');
-  const [mapType, setMapType] = useState('roadmap');
+  const [mapType, setMapType] = useState(DEFAULT_PROVIDER);
+  const [online, setOnline] = useState(navigator.onLine !== false);
+  const [areaJob, setAreaJob] = useState(null); // { done, total, failed } while saving an area
   const [votedIds, setVotedIds] = useState(() => new Set());
   const [gpsLocation, setGpsLocation] = useState(null); // real fix only
   const [livePins, setLivePins] = useState([]);
@@ -211,8 +184,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
       zoomControl: false,
       attributionControl: false
     });
-    const provider = FREE_MAP_PROVIDERS.roadmap;
-    tileLayerRef.current = L.tileLayer(provider.url, { subdomains: provider.subdomains, maxZoom: provider.maxZoom }).addTo(map);
+    tileLayerRef.current = createTileLayer(DEFAULT_PROVIDER).addTo(map);
     markersGroupRef.current = L.featureGroup().addTo(map);
     map.on('click', e => {
       setSelectedHazard(null);
@@ -263,6 +235,33 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
     };
   }, []);
 
+  useEffect(() => {
+    const up = () => setOnline(true), down = () => setOnline(false);
+    window.addEventListener('online', up); window.addEventListener('offline', down);
+    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); };
+  }, []);
+
+  const provider = TILE_PROVIDERS[mapType] || TILE_PROVIDERS[DEFAULT_PROVIDER];
+  const providerIds = Object.keys(TILE_PROVIDERS);
+
+  const saveArea = async () => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    const z = Math.round(map.getZoom());
+    const minZ = Math.max(12, z - 1), maxZ = Math.min(provider.maxZoom, z + 2);
+    const total = countAreaTiles(map.getBounds(), minZ, maxZ);
+    if (total > 2500) return onToast(`That area needs ${total} tiles. Zoom in a little and try again.`);
+    setAreaJob({ done: 0, total, failed: 0 });
+    try {
+      const r = await downloadArea(mapType, map.getBounds(), minZ, maxZ, (done, t, failed) => setAreaJob({ done, total: t, failed }));
+      onToast(r.failed ? `Saved ${r.done - r.failed} of ${r.total} map tiles (${r.failed} failed)` : `Saved this area for offline use (${r.total} tiles)`);
+    } catch (e) {
+      onToast(`⚠️ ${e.message}`);
+    } finally {
+      setAreaJob(null);
+    }
+  };
+
   // Keep Leaflet sized to its box when the chrome is measured
   useEffect(() => {
     if (mapInstanceRef.current) setTimeout(() => mapInstanceRef.current && mapInstanceRef.current.invalidateSize(), 50);
@@ -272,9 +271,8 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
-    const provider = FREE_MAP_PROVIDERS[mapType] || FREE_MAP_PROVIDERS.roadmap;
     if (tileLayerRef.current) map.removeLayer(tileLayerRef.current);
-    tileLayerRef.current = L.tileLayer(provider.url, { subdomains: provider.subdomains, maxZoom: provider.maxZoom }).addTo(map);
+    tileLayerRef.current = createTileLayer(mapType).addTo(map);
   }, [mapType]);
 
   const distanceTo = p => (gpsLocation ? calculateDistanceMeters(gpsLocation.latitude, gpsLocation.longitude, p.latitude, p.longitude) : null);
@@ -399,12 +397,33 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
         </div>
       </div>
 
+      {/* Offline / saving status */}
+      {(!online || areaJob) && (
+        <div role="status" className="absolute top-14 left-3 right-16 z-[400] bg-slate-900/85 text-white text-xs font-semibold rounded-xl px-3 py-2">
+          {areaJob
+            ? `Saving map for offline… ${areaJob.done}/${areaJob.total}`
+            : 'Offline: showing map areas you viewed before. New reports are saved and sent later.'}
+        </div>
+      )}
+
+      {/* Tile licence attribution (required) */}
+      <div className="absolute left-3 z-[400] text-[10px] text-slate-700 bg-white/80 rounded px-1.5 py-0.5 pointer-events-none" style={{ top: online && !areaJob ? '3.5rem' : '6.25rem' }}>
+        {provider.attribution}
+      </div>
+
       {/* Map controls */}
       <div className={`absolute right-3 top-14 z-[400] flex flex-col gap-2 transition-opacity ${listOpen ? 'opacity-0 pointer-events-none' : ''}`}>
-        <button type="button" aria-label="Change map style" className={ctrlBtn}
-          onClick={() => setMapType(t => (t === 'roadmap' ? 'satellite' : t === 'satellite' ? 'osm' : 'roadmap'))}>
-          <span aria-hidden="true" className="material-symbols-outlined text-[20px]">layers</span>
-        </button>
+        {providerIds.length > 1 && (
+          <button type="button" aria-label={`Map style: ${provider.name}. Change`} className={ctrlBtn}
+            onClick={() => setMapType(t => providerIds[(providerIds.indexOf(t) + 1) % providerIds.length])}>
+            <span aria-hidden="true" className="material-symbols-outlined text-[20px]">layers</span>
+          </button>
+        )}
+        {provider.allowBulk && (
+          <button type="button" aria-label="Save this map area for offline use" className={ctrlBtn} onClick={saveArea} disabled={!!areaJob || !online}>
+            <span aria-hidden="true" className="material-symbols-outlined text-[20px]">download_for_offline</span>
+          </button>
+        )}
         <button type="button" aria-label="Center on my location" className={ctrlBtn} onClick={handleRecenter}>
           <span aria-hidden="true" className={`material-symbols-outlined text-[20px] ${gpsLocation ? 'text-[#1A73E8]' : 'text-slate-500'}`}>my_location</span>
         </button>
