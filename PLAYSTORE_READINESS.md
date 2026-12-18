@@ -33,7 +33,7 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 20 | Server-side pagination / bounding-box query for pins | ✅ bounding-box (lat/lng/radius) + limit (max 2000); photos served from /api/pins/:id/photo instead of inline |
 | 21 | Offline map tiles / service worker | ⬜ |
 | 22 | Crash/error reporting (e.g. Sentry or Firebase Crashlytics) | ⬜ 🧑 account |
-| 23 | Automated tests (backend routes, classifier parity, UI smoke) + CI | ⬜ |
+| 23 | Automated tests (backend routes, classifier parity, UI smoke) + CI | ✅ 19 backend API tests + 7 classifier tests (`npm test`); GitHub Actions: backend, frontend lint/test/build, Python parity, Android debug APK |
 | 24 | Accessibility pass (labels, contrast, touch targets, font scaling) | ⬜ |
 | 25 | Localisation (English + Telugu/Hindi) | ⬜ |
 
