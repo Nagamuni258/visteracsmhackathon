@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import { sensorEngine } from '../services/sensorEngine';
 import { isNative, openAppSettings } from '../utils/nativeBridge';
 import { resetOnboarding } from './Onboarding';
+import { getCacheStats, clearTileCache } from '../utils/tileCache';
 
 const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.1.0';
 const SETTINGS_KEY = 'roadbump_settings';
@@ -60,6 +61,8 @@ export default function SettingsSheet({
   const [devTaps, setDevTaps] = useState(0);
   const [host, setHost] = useState(api.getBaseUrl());
   const showDev = devTaps >= 7 || import.meta.env.DEV;
+  const [tiles, setTiles] = useState(null);
+  useEffect(() => { getCacheStats().then(setTiles); }, []);
 
   const update = patch => onSettingsChange({ ...settings, ...patch });
 
@@ -138,6 +141,15 @@ export default function SettingsSheet({
                 subtitle={isNative() ? 'Keep detecting with the screen off (shows a notification)' : 'Available in the Android app'}>
                 <Toggle label="Background detection" on={bgDetection} onChange={onToggleBackground} disabled={!isNative()} />
               </Row>
+            </div>
+          </section>
+
+          <section>
+            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Offline map</h3>
+            <div className="bg-white rounded-2xl overflow-hidden">
+              <Row icon="map" title="Saved map tiles"
+                subtitle={tiles ? `${tiles.tiles} of ${tiles.maxTiles} tiles${tiles.bytes ? ` • app storage ${(tiles.bytes / 1048576).toFixed(0)} MB` : ''}. Areas you view are kept for offline use.` : 'Checking…'} />
+              <Row icon="delete_sweep" title="Clear saved map" onClick={async () => { await clearTileCache(); setTiles(await getCacheStats()); onToast('Saved map tiles cleared'); }} />
             </div>
           </section>
 
