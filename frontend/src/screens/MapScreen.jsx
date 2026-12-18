@@ -90,7 +90,7 @@ function createGoogleTeardropIcon(pin, isSelected) {
             <path d="M 12 0 C 5.37 0 0 5.37 0 12 C 0 21 12 32 12 32 C 12 32 24 21 24 12 C 24 5.37 18.63 0 12 0 Z" fill="${pinColor}"/>
             <circle cx="12" cy="11.5" r="6" fill="#FFFFFF"/>
           </svg>
-          <span class="material-symbols-outlined" style="position:absolute;top:5px;left:7.5px;font-size:15px;font-weight:700;color:${pinColor};pointer-events:none;">
+          <span aria-hidden="true" class="material-symbols-outlined" style="position:absolute;top:5px;left:7.5px;font-size:15px;font-weight:700;color:${pinColor};pointer-events:none;">
             ${iconSymbol}
           </span>
         </div>
@@ -306,7 +306,8 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
       const lng = parseFloat(pin.longitude);
       if (isNaN(lat) || isNaN(lng)) return;
       const isSelected = selectedHazard && pinKey(pin) === pinKey(selectedHazard);
-      const marker = L.marker([lat, lng], { icon: createGoogleTeardropIcon(pin, isSelected), zIndexOffset: isSelected ? 500 : 100 });
+      const label = `${TYPE_LABEL[pin.type] || 'Hazard'}, ${pin.severity || 'unrated'}, ${pin.status || 'unverified'}`;
+      const marker = L.marker([lat, lng], { icon: createGoogleTeardropIcon(pin, isSelected), zIndexOffset: isSelected ? 500 : 100, title: label, alt: label, keyboard: true });
       marker.on('click', e => {
         L.DomEvent.stopPropagation(e);
         setClickedCoords(null);
@@ -402,20 +403,20 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
       <div className={`absolute right-3 top-14 z-[400] flex flex-col gap-2 transition-opacity ${listOpen ? 'opacity-0 pointer-events-none' : ''}`}>
         <button type="button" aria-label="Change map style" className={ctrlBtn}
           onClick={() => setMapType(t => (t === 'roadmap' ? 'satellite' : t === 'satellite' ? 'osm' : 'roadmap'))}>
-          <span className="material-symbols-outlined text-[20px]">layers</span>
+          <span aria-hidden="true" className="material-symbols-outlined text-[20px]">layers</span>
         </button>
         <button type="button" aria-label="Center on my location" className={ctrlBtn} onClick={handleRecenter}>
-          <span className={`material-symbols-outlined text-[20px] ${gpsLocation ? 'text-[#1A73E8]' : 'text-slate-400'}`}>my_location</span>
+          <span aria-hidden="true" className={`material-symbols-outlined text-[20px] ${gpsLocation ? 'text-[#1A73E8]' : 'text-slate-500'}`}>my_location</span>
         </button>
         <div className="flex flex-col rounded-xl bg-white shadow-md border border-slate-200 overflow-hidden">
           <button type="button" aria-label="Zoom in" className="w-10 h-10 flex items-center justify-center text-slate-700"
             onClick={() => mapInstanceRef.current && mapInstanceRef.current.zoomIn()}>
-            <span className="material-symbols-outlined text-[20px]">add</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[20px]">add</span>
           </button>
           <div className="h-px bg-slate-200" />
           <button type="button" aria-label="Zoom out" className="w-10 h-10 flex items-center justify-center text-slate-700"
             onClick={() => mapInstanceRef.current && mapInstanceRef.current.zoomOut()}>
-            <span className="material-symbols-outlined text-[20px]">remove</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[20px]">remove</span>
           </button>
         </div>
       </div>
@@ -425,18 +426,18 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
         <div className="flex items-end justify-between pointer-events-auto">
           <button type="button" onClick={() => { setListOpen(o => !o); setSelectedHazard(null); setClickedCoords(null); }}
             className="h-9 px-3 rounded-full bg-white shadow-md border border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-[18px]">{listOpen ? 'expand_more' : 'list'}</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">{listOpen ? 'expand_more' : 'list'}</span>
             {listOpen ? 'Hide list' : `Nearby (${filteredPins.length})`}
           </button>
           <button type="button" onClick={() => onEmergencyReport && onEmergencyReport()}
             className="h-11 px-4 rounded-2xl bg-[#EA4335] text-white shadow-lg font-bold text-sm flex items-center gap-1.5 active:scale-95">
-            <span className="material-symbols-outlined text-[20px]">add_a_photo</span> Report
+            <span aria-hidden="true" className="material-symbols-outlined text-[20px]">add_a_photo</span> Report
           </button>
         </div>
 
         {clickedCoords && (
           <div className="pointer-events-auto bg-white rounded-2xl shadow-xl border border-slate-200 p-3 flex items-center gap-3">
-            <span className="material-symbols-outlined text-[#EA4335]">add_location_alt</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[#EA4335]">add_location_alt</span>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-bold text-slate-800">Add a hazard here?</p>
               <p className="text-[11px] font-mono text-slate-500 truncate">{clickedCoords.lat}, {clickedCoords.lng}</p>
@@ -451,7 +452,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
             <div className="flex items-start gap-3">
               <div className="w-11 h-11 rounded-xl flex items-center justify-center text-white shrink-0"
                 style={{ background: SEVERITY_COLORS[sel.severity] || '#ef4444' }}>
-                <span className="material-symbols-outlined text-[22px]">{TYPE_ICON[sel.type] || 'warning'}</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[22px]">{TYPE_ICON[sel.type] || 'warning'}</span>
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
@@ -471,8 +472,8 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
                 <p className="text-lg font-extrabold text-slate-900 leading-none">{selDist != null ? formatDistance(selDist) : '—'}</p>
                 <p className="text-[10px] text-slate-500">from you</p>
               </div>
-              <button type="button" aria-label="Close" className="-mr-1 -mt-1 w-8 h-8 flex items-center justify-center text-slate-400" onClick={() => setSelectedHazard(null)}>
-                <span className="material-symbols-outlined text-[18px]">close</span>
+              <button type="button" aria-label="Close" className="-mr-1 -mt-1 w-8 h-8 flex items-center justify-center text-slate-500" onClick={() => setSelectedHazard(null)}>
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">close</span>
               </button>
             </div>
 
@@ -488,11 +489,11 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
             <div className="grid grid-cols-2 gap-2">
               <button type="button" onClick={() => handleVote('up')} disabled={votedIds.has(pinKey(sel))}
                 className="h-10 rounded-xl bg-[#1A73E8] text-white text-sm font-bold flex items-center justify-center gap-1.5 disabled:opacity-50">
-                <span className="material-symbols-outlined text-[18px]">thumb_up</span> Still there
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">thumb_up</span> Still there
               </button>
               <button type="button" onClick={() => handleVote('down')} disabled={votedIds.has(pinKey(sel))}
                 className="h-10 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold flex items-center justify-center gap-1.5 disabled:opacity-50">
-                <span className="material-symbols-outlined text-[18px]">thumb_down</span> Not there
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">thumb_down</span> Not there
               </button>
             </div>
           </div>
@@ -507,7 +508,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
                 className="w-full flex items-center gap-3 px-4 py-3 border-b border-slate-100 last:border-0 text-left active:bg-slate-50">
                 <span className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0"
                   style={{ background: p.status === 'faded' ? '#9AA0A6' : (SEVERITY_COLORS[p.severity] || '#ef4444') }}>
-                  <span className="material-symbols-outlined text-[16px]">{TYPE_ICON[p.type] || 'warning'}</span>
+                  <span aria-hidden="true" className="material-symbols-outlined text-[16px]">{TYPE_ICON[p.type] || 'warning'}</span>
                 </span>
                 <span className="flex-1 min-w-0">
                   <span className="block text-sm font-bold text-slate-800">{TYPE_LABEL[p.type] || 'Hazard'} • {p.severity || '—'}</span>
@@ -515,7 +516,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
                 </span>
                 <span className="text-right shrink-0">
                   <span className="block text-sm font-extrabold text-slate-800">{p._dist != null ? formatDistance(p._dist) : '—'}</span>
-                  <span className={`block text-[10px] font-bold uppercase ${p.status === 'verified' ? 'text-emerald-600' : p.status === 'flagged' ? 'text-red-600' : p.status === 'faded' ? 'text-slate-400' : 'text-amber-600'}`}>{p.status || 'unverified'}</span>
+                  <span className={`block text-[10px] font-bold uppercase ${p.status === 'verified' ? 'text-emerald-600' : p.status === 'flagged' ? 'text-red-600' : p.status === 'faded' ? 'text-slate-500' : 'text-amber-600'}`}>{p.status || 'unverified'}</span>
                 </span>
               </button>
             ))}

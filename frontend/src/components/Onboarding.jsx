@@ -35,14 +35,14 @@ function PermissionCard({ icon, title, why, state, onAllow, optional }) {
   return (
     <div className="bg-white rounded-2xl p-4 flex flex-col gap-3 text-left">
       <div className="flex items-start gap-3">
-        <span className="material-symbols-outlined text-[28px] text-[#F97316]">{icon}</span>
+        <span aria-hidden="true" className="material-symbols-outlined text-[28px] text-[#F97316]">{icon}</span>
         <div className="flex-1">
-          <p className="text-sm font-bold text-slate-900">{title} {optional && <span className="font-normal text-slate-400">(optional)</span>}</p>
+          <p className="text-sm font-bold text-slate-900">{title} {optional && <span className="font-normal text-slate-500">(optional)</span>}</p>
           <p className="text-xs text-slate-600 mt-0.5">{why}</p>
         </div>
       </div>
       {granted(state) ? (
-        <p className="text-sm font-bold text-emerald-600 flex items-center gap-1.5"><span className="material-symbols-outlined text-[20px]">check_circle</span> Allowed</p>
+        <p className="text-sm font-bold text-emerald-600 flex items-center gap-1.5"><span aria-hidden="true" className="material-symbols-outlined text-[20px]">check_circle</span> Allowed</p>
       ) : blocked(state) && isNative() ? (
         <button type="button" onClick={openAppSettings} className="h-11 rounded-xl bg-slate-100 text-sm font-bold text-slate-700">
           Blocked: open Android settings
@@ -82,7 +82,7 @@ export default function Onboarding({ onDone }) {
       body: (
         <>
           <div className="w-24 h-24 rounded-[28px] mx-auto flex items-center justify-center shadow-lg" style={{ background: 'linear-gradient(45deg, #FBBF24, #F97316)' }}>
-            <span className="material-symbols-outlined text-white text-[56px]">minor_crash</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-white text-[56px]">minor_crash</span>
           </div>
           <h1 className="text-2xl font-extrabold text-slate-900">Welcome to RoadBump</h1>
           <p className="text-sm text-slate-600">Drivers warning drivers about potholes, speed breakers and loose metal plates.</p>
@@ -93,7 +93,7 @@ export default function Onboarding({ onDone }) {
               ['groups', 'Confirm what others reported', 'Three confirmations make a hazard verified for everyone.']
             ].map(([icon, t, d]) => (
               <li key={t} className="flex gap-3">
-                <span className="material-symbols-outlined text-[#F97316]">{icon}</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[#F97316]">{icon}</span>
                 <span><span className="block text-sm font-bold text-slate-800">{t}</span><span className="block text-xs text-slate-500">{d}</span></span>
               </li>
             ))}

@@ -47,7 +47,7 @@ export default class ErrorBoundary extends React.Component {
             
             {/* Animated Beacon Icon */}
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-amber-400 to-orange-500 flex items-center justify-center shadow-[inset_2px_2px_4px_rgba(255,255,255,0.6),4px_6px_14px_rgba(249,115,22,0.35)] border border-white">
-              <span className="material-symbols-outlined text-white text-[32px] font-bold">
+              <span aria-hidden="true" className="material-symbols-outlined text-white text-[32px] font-bold">
                 healing
               </span>
             </div>
@@ -68,7 +68,7 @@ export default class ErrorBoundary extends React.Component {
             {/* Error snippet pill */}
             <div className="w-full bg-white/70 rounded-2xl p-3 border border-white/80 shadow-[inset_2px_2px_6px_rgba(160,175,195,0.3)] text-left">
               <div className="flex items-center gap-1.5 mb-1 text-[10px] font-bold text-amber-700">
-                <span className="material-symbols-outlined text-[14px]">bug_report</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[14px]">bug_report</span>
                 <span>Self-Diagnostics:</span>
               </div>
               <div className="text-[11px] font-mono text-slate-700 break-words leading-tight">
@@ -83,7 +83,7 @@ export default class ErrorBoundary extends React.Component {
                 type="button"
                 className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white font-extrabold text-sm shadow-[0_6px_18px_rgba(249,115,22,0.35)] active:scale-95 transition-transform flex items-center justify-center gap-2"
               >
-                <span className="material-symbols-outlined text-[18px]">refresh</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">refresh</span>
                 <span>Restore Live Screen</span>
               </button>
 
@@ -92,7 +92,7 @@ export default class ErrorBoundary extends React.Component {
                 type="button"
                 className="w-full py-2.5 px-4 rounded-2xl bg-white text-[#64748B] hover:text-[#1E293B] font-bold text-xs shadow-sm border border-slate-200 active:scale-95 transition-transform flex items-center justify-center gap-1.5"
               >
-                <span className="material-symbols-outlined text-[16px]">restart_alt</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[16px]">restart_alt</span>
                 <span>Reload Application</span>
               </button>
             </div>

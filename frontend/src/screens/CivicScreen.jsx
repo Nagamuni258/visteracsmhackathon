@@ -117,7 +117,7 @@ export default function CivicScreen({ onToast, initialTicket, onNavigateToMap })
         </div>
         <button type="button" onClick={exportCsv} disabled={busy === 'csv'}
           className="h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-1 disabled:opacity-50">
-          <span className="material-symbols-outlined text-[18px]">download</span> CSV
+          <span aria-hidden="true" className="material-symbols-outlined text-[18px]">download</span> CSV
         </button>
       </div>
 
@@ -141,7 +141,7 @@ export default function CivicScreen({ onToast, initialTicket, onNavigateToMap })
                 <p className="text-xs text-slate-500 truncate">{selected.address || `${(+selected.latitude).toFixed(5)}, ${(+selected.longitude).toFixed(5)}`}</p>
               </div>
               <button type="button" aria-label="Back to list" onClick={() => setSelectedId(null)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500">
-                <span className="material-symbols-outlined text-[18px]">close</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">close</span>
               </button>
             </div>
 
@@ -211,14 +211,14 @@ export default function CivicScreen({ onToast, initialTicket, onNavigateToMap })
               {hasPhoto(p)
                 ? <img src={api.getPhotoUrl(key(p))} alt="" loading="lazy" className="w-14 h-14 rounded-xl object-cover shrink-0" />
                 : <span className="w-14 h-14 rounded-xl shrink-0 flex items-center justify-center text-white" style={{ background: SEVERITY_COLOR[p.severity] || '#64748b' }}>
-                    <span className="material-symbols-outlined">{p.source === 'camera_citizen' ? 'photo_camera' : 'sensors'}</span>
+                    <span aria-hidden="true" className="material-symbols-outlined">{p.source === 'camera_citizen' ? 'photo_camera' : 'sensors'}</span>
                   </span>}
               <span className="flex-1 min-w-0">
                 <span className="block text-sm font-bold text-slate-800">{TYPE_LABEL[p.type] || 'Hazard'} • <span style={{ color: SEVERITY_COLOR[p.severity] }}>{p.severity}</span></span>
                 <span className="block text-[11px] text-slate-500 truncate">{p.address || `${(+p.latitude).toFixed(4)}, ${(+p.longitude).toFixed(4)}`}</span>
                 <span className="block text-[11px] text-slate-500">{p.confirmations || 0} confirmed • {p.rejections || 0} disputed • {fmtDate(p.createdAt)}</span>
               </span>
-              <span className="material-symbols-outlined text-slate-400">chevron_right</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-slate-500">chevron_right</span>
             </button>
           ))}
         </section>

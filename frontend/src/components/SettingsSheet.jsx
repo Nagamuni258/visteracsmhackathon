@@ -31,7 +31,7 @@ function Row({ icon, title, subtitle, children, onClick, danger }) {
   return (
     <Tag type={onClick ? 'button' : undefined} onClick={onClick}
       className="w-full flex items-center gap-3 px-4 py-3 text-left border-b border-slate-100 last:border-0 active:bg-slate-50">
-      <span className={`material-symbols-outlined text-[22px] ${danger ? 'text-red-500' : 'text-slate-500'}`}>{icon}</span>
+      <span aria-hidden="true" className={`material-symbols-outlined text-[22px] ${danger ? 'text-red-500' : 'text-slate-500'}`}>{icon}</span>
       <span className="flex-1 min-w-0">
         <span className={`block text-sm font-semibold ${danger ? 'text-red-600' : 'text-slate-800'}`}>{title}</span>
         {subtitle && <span className="block text-xs text-slate-500">{subtitle}</span>}
@@ -91,7 +91,7 @@ export default function SettingsSheet({
         <div className="sticky top-0 bg-[#EEF2F7] px-5 pt-4 pb-2 flex items-center justify-between z-10">
           <h2 id="settings-title" className="text-lg font-extrabold text-slate-900">Settings</h2>
           <button type="button" aria-label="Close settings" onClick={onClose} className="w-9 h-9 rounded-full bg-white flex items-center justify-center text-slate-500">
-            <span className="material-symbols-outlined text-[20px]">close</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[20px]">close</span>
           </button>
         </div>
 
