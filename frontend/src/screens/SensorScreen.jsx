@@ -14,11 +14,11 @@ const SENSITIVITY = [
 ];
 
 function StatusRow({ ok, warn, label, value }) {
-  const color = ok ? 'text-emerald-600' : warn ? 'text-amber-600' : 'text-slate-400';
+  const color = ok ? 'text-emerald-600' : warn ? 'text-amber-600' : 'text-slate-500';
   const icon = ok ? 'check_circle' : warn ? 'error' : 'radio_button_unchecked';
   return (
     <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-100 last:border-0">
-      <span className={`material-symbols-outlined text-[22px] ${color}`}>{icon}</span>
+      <span aria-hidden="true" className={`material-symbols-outlined text-[22px] ${color}`}>{icon}</span>
       <span className="flex-1 text-sm font-semibold text-slate-800">{label}</span>
       <span className="text-xs text-slate-500 text-right">{value}</span>
     </div>

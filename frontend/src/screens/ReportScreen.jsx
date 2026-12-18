@@ -145,7 +145,7 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
   if (result) {
     return (
       <div className="screen-top-safe screen-bottom-safe px-4 max-w-md mx-auto flex flex-col items-center text-center gap-4 pt-10">
-        <span className="material-symbols-outlined text-[64px] text-emerald-500">task_alt</span>
+        <span aria-hidden="true" className="material-symbols-outlined text-[64px] text-emerald-500">task_alt</span>
         <h2 className="text-xl font-extrabold text-slate-900">
           {result.queued ? 'Saved offline' : result.merged ? 'Added to an existing report' : 'Report sent'}
         </h2>
@@ -180,7 +180,7 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
             <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
           ) : (
             <div className="flex flex-col items-center gap-2 text-slate-300 px-6 text-center">
-              <span className="material-symbols-outlined text-[48px]">photo_camera</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[48px]">photo_camera</span>
               <span className="text-sm">Take a clear photo of the hazard from a safe place</span>
               {cameraError && <span className="text-xs text-amber-300">{cameraError}</span>}
               {cameraError && cameraError.startsWith('Camera permission') && (
@@ -195,11 +195,11 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
             <button type="button" className="flex-1 h-11 rounded-xl bg-slate-100 font-bold text-slate-700" onClick={() => { setPhoto(null); startCamera(); }}>Retake</button>
           ) : cameraOn ? (
             <button type="button" className="flex-1 h-11 rounded-xl bg-[#EA4335] text-white font-bold flex items-center justify-center gap-1.5" onClick={capture}>
-              <span className="material-symbols-outlined text-[20px]">camera</span> Capture
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">camera</span> Capture
             </button>
           ) : (
             <button type="button" className="flex-1 h-11 rounded-xl bg-[#EA4335] text-white font-bold flex items-center justify-center gap-1.5" onClick={startCamera}>
-              <span className="material-symbols-outlined text-[20px]">photo_camera</span> Open camera
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">photo_camera</span> Open camera
             </button>
           )}
           <button type="button" className="h-11 px-4 rounded-xl bg-slate-100 font-bold text-slate-700" onClick={() => { stopCamera(); fileRef.current && fileRef.current.click(); }}>
@@ -215,7 +215,7 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
           {TYPES.map(t => (
             <button key={t.id} type="button" role="radio" aria-checked={type === t.id} onClick={() => setType(t.id)}
               className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-0.5 text-xs font-bold ${type === t.id ? 'border-[#1A73E8] bg-blue-50 text-[#1A73E8]' : 'border-slate-200 text-slate-600'}`}>
-              <span className="material-symbols-outlined text-[22px]">{t.icon}</span>{t.label}
+              <span aria-hidden="true" className="material-symbols-outlined text-[22px]">{t.icon}</span>{t.label}
             </button>
           ))}
         </div>
@@ -232,7 +232,7 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
             </button>
           ))}
         </div>
-        <label htmlFor="report-note" className="text-sm font-bold text-slate-700 pt-1">Note <span className="font-normal text-slate-400">(optional)</span></label>
+        <label htmlFor="report-note" className="text-sm font-bold text-slate-700 pt-1">Note <span className="font-normal text-slate-500">(optional)</span></label>
         <textarea id="report-note" rows={2} maxLength={280} value={note} onChange={e => setNote(e.target.value)}
           placeholder="e.g. deep, filled with water, left lane"
           className="rounded-2xl border-slate-200 text-sm" />
@@ -240,7 +240,7 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
 
       {/* 3. Where */}
       <section className="bg-white rounded-3xl p-4 flex items-center gap-3 shadow-sm">
-        <span className={`material-symbols-outlined text-[26px] ${gpsOk ? 'text-emerald-500' : 'text-amber-500'}`}>{gpsOk ? 'location_on' : 'location_searching'}</span>
+        <span aria-hidden="true" className={`material-symbols-outlined text-[26px] ${gpsOk ? 'text-emerald-500' : 'text-amber-500'}`}>{gpsOk ? 'location_on' : 'location_searching'}</span>
         <div className="flex-1 min-w-0">
           <p className="text-sm font-bold text-slate-800">{gpsOk ? 'Location locked' : fix ? 'Improving accuracy…' : 'Finding your location…'}</p>
           <p className="text-xs text-slate-500 font-mono truncate">

@@ -13,4 +13,19 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PermissionsPlugin.class);
         super.onCreate(savedInstanceState);
     }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        applySystemFontScale();
+    }
+
+    // WebViews ignore Android's font-size setting by default. Follow it (capped
+    // at 130% so fixed-height controls stay usable) for users who need larger text.
+    private void applySystemFontScale() {
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        float scale = getResources().getConfiguration().fontScale;
+        int zoom = Math.round(Math.max(0.85f, Math.min(scale, 1.3f)) * 100);
+        getBridge().getWebView().getSettings().setTextZoom(zoom);
+    }
 }

@@ -34,7 +34,7 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 21 | Offline map tiles / service worker | ⬜ |
 | 22 | Crash/error reporting (e.g. Sentry or Firebase Crashlytics) | ⬜ 🧑 account |
 | 23 | Automated tests (backend routes, classifier parity, UI smoke) + CI | ✅ 19 backend API tests + 7 classifier tests (`npm test`); GitHub Actions: backend, frontend lint/test/build, Python parity, Android debug APK |
-| 24 | Accessibility pass (labels, contrast, touch targets, font scaling) | ⬜ |
+| 24 | Accessibility pass (labels, contrast, touch targets, font scaling) | ✅ pinch-zoom allowed, follows Android font size (≤130%), icon glyphs hidden from TalkBack, labelled map pins, 48px header targets, contrast and ≥10px text, announced messages, selected-tab state, focus ring; not yet audited with TalkBack on a device |
 | 25 | Localisation (English + Telugu/Hindi) | ⬜ |
 
 ## P2: store listing and operations (owner)

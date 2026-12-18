@@ -196,8 +196,8 @@ export default function App() {
         <div className="h-16 px-3 flex items-center justify-between gap-2 max-w-lg mx-auto">
           {/* Logo & Brand Tag */}
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            <div className="w-9 h-9 rounded-2xl flex items-center justify-center p-1.5 shrink-0 shadow-sm border border-white" style={{ background: 'linear-gradient(45deg, #FBBF24, #F97316)' }}>
-              <span className="material-symbols-outlined text-white text-[22px] font-bold">
+            <div className="w-12 h-12 rounded-2xl flex items-center justify-center p-1.5 shrink-0 shadow-sm border border-white" style={{ background: 'linear-gradient(45deg, #FBBF24, #F97316)' }}>
+              <span aria-hidden="true" className="material-symbols-outlined text-white text-[22px] font-bold">
                 minor_crash
               </span>
             </div>
@@ -227,7 +227,7 @@ export default function App() {
             {/* Flash Torch Toggle */}
             <button
               aria-label="Toggle Night Flash Mode"
-              className={`w-9 h-9 flex items-center justify-center rounded-2xl clay-pill transition-all active:scale-95 ${
+              className={`w-12 h-12 flex items-center justify-center rounded-2xl clay-pill transition-all active:scale-95 ${
                 nightFlashActive
                   ? 'bg-amber-400 text-amber-950 font-bold'
                   : 'bg-[#EEF2F7] text-[#64748B] hover:text-[#3B82F6]'
@@ -235,7 +235,7 @@ export default function App() {
               onClick={handleFlashToggle}
               type="button"
             >
-              <span className="material-symbols-outlined text-[20px]">
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">
                 {nightFlashActive ? 'flash_on' : 'flash_off'}
               </span>
             </button>
@@ -244,19 +244,19 @@ export default function App() {
             <button
               onClick={() => (authUser ? setShowSettings(true) : setShowLogin(true))}
               aria-label={authUser ? `Account ${authUser.phoneMasked}` : 'Sign in with phone'}
-              className={`w-9 h-9 rounded-2xl clay-pill flex flex-col items-center justify-center shadow-sm active:scale-95 transition-transform ${authUser ? 'bg-emerald-500 text-white' : 'bg-white text-slate-700'}`}
+              className={`w-12 h-12 rounded-2xl clay-pill flex flex-col items-center justify-center shadow-sm active:scale-95 transition-transform ${authUser ? 'bg-emerald-500 text-white' : 'bg-white text-slate-700'}`}
               type="button"
             >
-              <span className="material-symbols-outlined text-[16px] leading-none">{authUser ? 'verified_user' : 'login'}</span>
-              <span className="text-[7px] font-extrabold leading-none mt-0.5 uppercase">{authUser ? 'Me' : 'Login'}</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[16px] leading-none">{authUser ? 'verified_user' : 'login'}</span>
+              <span className="text-[10px] font-extrabold leading-none mt-0.5 uppercase">{authUser ? 'Me' : 'Login'}</span>
             </button>
             <button
               onClick={() => setShowSettings(true)}
               aria-label="Settings"
-              className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-[#3B82F6] to-[#60A5FA] clay-pill flex items-center justify-center shadow-sm text-white active:scale-95 transition-transform"
+              className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#3B82F6] to-[#60A5FA] clay-pill flex items-center justify-center shadow-sm text-white active:scale-95 transition-transform"
               type="button"
             >
-              <span className="material-symbols-outlined text-white text-[19px]">settings</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-white text-[19px]">settings</span>
             </button>
           </div>
         </div>
@@ -323,7 +323,7 @@ export default function App() {
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center border border-white/40 shadow-inner">
-                  <span className="material-symbols-outlined text-white text-[24px] animate-pulse">
+                  <span aria-hidden="true" className="material-symbols-outlined text-white text-[24px] animate-pulse">
                     crisis_alert
                   </span>
                 </div>
@@ -342,7 +342,7 @@ export default function App() {
                 type="button"
                 aria-label="Close peer alert"
               >
-                <span className="material-symbols-outlined text-[16px]">close</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[16px]">close</span>
               </button>
             </div>
 
@@ -374,7 +374,7 @@ export default function App() {
                 type="button"
                 className="flex-1 py-2.5 px-3 rounded-2xl bg-white text-orange-600 hover:bg-orange-50 font-extrabold text-xs shadow-md active:scale-95 transition-transform flex items-center justify-center gap-1.5"
               >
-                <span className="material-symbols-outlined text-[16px]">explore</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[16px]">explore</span>
                 <span>View on map</span>
               </button>
               <button
@@ -396,10 +396,10 @@ export default function App() {
 
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed below-header-safe left-4 right-4 z-50 max-w-sm mx-auto animate-slideDown">
+        <div role="status" aria-live="polite" className="fixed below-header-safe left-4 right-4 z-50 max-w-sm mx-auto animate-slideDown">
           <div className="clay-card rounded-2xl p-3.5 bg-white/95 backdrop-blur-md flex items-center gap-3 shadow-xl border border-white">
             <div className="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-[18px]">info</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">info</span>
             </div>
             <span className="text-xs font-bold text-slate-800 leading-tight">
               {toastMessage}
@@ -409,11 +409,12 @@ export default function App() {
       )}
 
       {/* Bottom Clay Navigation Bar (Exact Stitch Prototype Nav) */}
-      <nav className="fixed bottom-0 w-full z-50 pb-safe bg-[#EEF2F7]/95 backdrop-blur-xl shadow-[0_-8px_24px_rgba(160,175,195,0.35)] border-t border-white/70">
+      <nav aria-label="Main" className="fixed bottom-0 w-full z-50 pb-safe bg-[#EEF2F7]/95 backdrop-blur-xl shadow-[0_-8px_24px_rgba(160,175,195,0.35)] border-t border-white/70">
         <div className="flex items-center justify-around h-16 px-2 max-w-lg mx-auto">
           {/* HUD */}
           <button
             onClick={() => setActiveTab('hud')}
+            aria-current={activeTab === 'hud' ? 'page' : undefined}
             className={`flex flex-col items-center justify-center gap-1 min-w-[58px] h-12 rounded-2xl transition-all active:scale-95 ${
               activeTab === 'hud'
                 ? 'bg-[#EEF2F7] clay-pill text-[#FF6F61] font-extrabold'
@@ -421,13 +422,14 @@ export default function App() {
             }`}
             type="button"
           >
-            <span className="material-symbols-outlined text-[22px]">speed</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[22px]">speed</span>
             <span className="text-[10px] tracking-tight">HUD</span>
           </button>
 
           {/* Map */}
           <button
             onClick={() => setActiveTab('map')}
+            aria-current={activeTab === 'map' ? 'page' : undefined}
             className={`flex flex-col items-center justify-center gap-1 min-w-[58px] h-12 rounded-2xl transition-all active:scale-95 ${
               activeTab === 'map'
                 ? 'bg-[#EEF2F7] clay-pill text-[#FF6F61] font-extrabold'
@@ -435,13 +437,14 @@ export default function App() {
             }`}
             type="button"
           >
-            <span className="material-symbols-outlined text-[22px]">explore</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[22px]">explore</span>
             <span className="text-[10px] tracking-tight">Map</span>
           </button>
 
           {/* Report */}
           <button
             onClick={() => setActiveTab('report')}
+            aria-current={activeTab === 'report' ? 'page' : undefined}
             className={`flex flex-col items-center justify-center gap-1 min-w-[58px] h-12 rounded-2xl transition-all active:scale-95 ${
               activeTab === 'report'
                 ? 'bg-[#EEF2F7] clay-pill text-[#FF6F61] font-extrabold'
@@ -449,13 +452,14 @@ export default function App() {
             }`}
             type="button"
           >
-            <span className="material-symbols-outlined text-[22px]">photo_camera</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[22px]">photo_camera</span>
             <span className="text-[10px] tracking-tight">Report</span>
           </button>
 
           {/* Sensor */}
           <button
             onClick={() => setActiveTab('sensor')}
+            aria-current={activeTab === 'sensor' ? 'page' : undefined}
             className={`flex flex-col items-center justify-center gap-1 min-w-[58px] h-12 rounded-2xl transition-all active:scale-95 ${
               activeTab === 'sensor'
                 ? 'bg-[#EEF2F7] clay-pill text-[#FF6F61] font-extrabold'
@@ -463,13 +467,14 @@ export default function App() {
             }`}
             type="button"
           >
-            <span className="material-symbols-outlined text-[22px]">tune</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[22px]">tune</span>
             <span className="text-[10px] tracking-tight">Sensor</span>
           </button>
 
           {isAdmin && (
           <button
             onClick={() => setActiveTab('civic')}
+            aria-current={activeTab === 'civic' ? 'page' : undefined}
             className={`flex flex-col items-center justify-center gap-1 min-w-[58px] h-12 rounded-2xl transition-all active:scale-95 ${
               activeTab === 'civic'
                 ? 'bg-[#EEF2F7] clay-pill text-[#FF6F61] font-extrabold'
@@ -477,7 +482,7 @@ export default function App() {
             }`}
             type="button"
           >
-            <span className="material-symbols-outlined text-[22px]">policy</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[22px]">policy</span>
             <span className="text-[10px] tracking-tight">Civic</span>
           </button>
           )}

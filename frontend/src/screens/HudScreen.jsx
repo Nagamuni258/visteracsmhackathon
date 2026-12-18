@@ -376,7 +376,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
             className="shrink-0 h-8 px-3 rounded-full bg-[#1A73E8] text-white text-[11px] font-bold">Fix</button>
         ) : (
         <div className="flex items-center gap-1.5 clay-surface-sunken px-2.5 py-1 rounded-full shrink-0">
-          <span className="material-symbols-outlined text-[14px] text-clay-teal font-bold">
+          <span aria-hidden="true" className="material-symbols-outlined text-[14px] text-clay-teal font-bold">
             satellite_alt
           </span>
           <span className="text-[10px] font-bold text-clay-teal font-mono">
@@ -397,7 +397,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-amber-400 to-orange-500 text-white flex items-center justify-center shadow-sm shrink-0">
-            <span className="material-symbols-outlined text-[17px]">vibration</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[17px]">vibration</span>
           </div>
           <div className="flex flex-col min-w-0">
             <span className="text-[11px] font-extrabold text-[#1E293B] tracking-wide uppercase truncate">
@@ -427,7 +427,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
             <div className={`w-9 h-9 rounded-xl flex items-center justify-center shadow-inner ${
               isCriticalProximity ? 'bg-red-500 text-white animate-bounce' : 'bg-clay-coralSoft text-clay-coral'
             }`}>
-              <span className="material-symbols-outlined text-[20px]">
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">
                 {isCriticalProximity ? 'emergency' : 'crisis_alert'}
               </span>
             </div>
@@ -450,7 +450,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
           <div className={`px-3 py-1.5 rounded-full flex items-center gap-1.5 text-xs font-bold font-mono shadow-sm ${
             isCriticalProximity ? 'bg-red-600 text-white animate-pulse' : 'clay-pill-coral text-white'
           }`}>
-            <span className="material-symbols-outlined text-[14px]">timer</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[14px]">timer</span>
             <span>{dynamicEta == null ? 'CLEAR' : `ETA ~${dynamicEta}s`}</span>
           </div>
         </div>
@@ -488,7 +488,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
         {/* Target Pothole Telemetry GPS Pill */}
         <div className="flex items-center justify-between p-2.5 bg-white/70 clay-surface-sunken rounded-xl text-[11px] font-mono z-10 border border-slate-100">
           <div className="flex items-center gap-1.5 text-slate-600 min-w-0 truncate">
-            <span className="material-symbols-outlined text-[15px] text-red-500">location_on</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[15px] text-red-500">location_on</span>
             <span className="truncate">{hasTarget && nearestHazard?.latitude != null ? `TARGET: ${nearestHazard.latitude.toFixed(4)}°, ${nearestHazard.longitude.toFixed(4)}°` : 'TARGET: none'}</span>
           </div>
           <span className="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 shrink-0">
@@ -539,8 +539,8 @@ export default function HudScreen({ onNavigateMap, onToast }) {
               ['Passed', `${move.hazardsPassed || 0}`, 'hazards']
             ].map(([label, val, unit]) => (
               <div key={label} className="flex flex-col bg-white/70 rounded-lg px-2 py-1.5 border border-slate-100 min-w-0">
-                <span className="text-[8px] font-bold tracking-wider text-slate-500 uppercase">{label}</span>
-                <span className="text-[12px] font-extrabold text-clay-dark font-mono truncate">{val}<span className="text-[8px] text-slate-500 ml-0.5">{unit}</span></span>
+                <span className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">{label}</span>
+                <span className="text-[12px] font-extrabold text-clay-dark font-mono truncate">{val}<span className="text-[10px] text-slate-500 ml-0.5">{unit}</span></span>
               </div>
             ))}
           </div>
@@ -590,7 +590,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
             className="flex items-center gap-1.5 text-blue-600 hover:text-blue-800 font-bold text-[11px] bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200 active:scale-95 transition-all shadow-sm"
           >
             <span>View on Map</span>
-            <span className="material-symbols-outlined text-[14px]">explore</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[14px]">explore</span>
           </button>
         </div>
       </div>
@@ -607,7 +607,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
             </h2>
           </div>
           <div className="clay-surface-sunken px-3 py-1 rounded-full flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-[15px] text-clay-amber">sensors</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[15px] text-clay-amber">sensors</span>
             <span className="text-[11px] font-bold text-clay-amber font-mono">100 Hz SYNC</span>
           </div>
         </div>
@@ -677,7 +677,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
           <div className="clay-surface-sunken p-3.5 rounded-2xl flex flex-col justify-between">
             <div className="flex items-center justify-between text-clay-subtle">
               <span className="text-[10px] font-bold tracking-wider uppercase">SPEED (OBD/GPS)</span>
-              <span className="material-symbols-outlined text-[16px] text-clay-blue">directions_walk</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[16px] text-clay-blue">directions_walk</span>
             </div>
             <div className="flex items-baseline gap-1 my-1">
               <span className="text-2xl font-extrabold text-clay-dark font-mono">{speed}</span>
@@ -692,7 +692,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
           <div className="clay-surface-sunken p-3.5 rounded-2xl flex flex-col justify-between">
             <div className="flex items-center justify-between text-clay-subtle">
               <span className="text-[10px] font-bold tracking-wider uppercase">VIBE SEVERITY</span>
-              <span className="material-symbols-outlined text-[16px] text-clay-amber">vibration</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[16px] text-clay-amber">vibration</span>
             </div>
             <div className="flex items-baseline gap-1 my-1">
               <span className="text-2xl font-extrabold text-clay-amber font-mono">
@@ -718,7 +718,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
             className="text-[11px] font-bold text-clay-blue hover:underline flex items-center gap-1"
           >
             <span>All Pins</span>
-            <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[14px]">arrow_forward</span>
           </button>
         </div>
 
@@ -752,7 +752,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
                 <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0 shadow-sm ${
                   isPothole ? 'clay-pill-coral' : 'clay-pill-amber'
                 }`}>
-                  <span className="material-symbols-outlined text-[18px]">
+                  <span aria-hidden="true" className="material-symbols-outlined text-[18px]">
                     {isPothole ? 'crisis_alert' : 'texture'}
                   </span>
                 </div>
