@@ -480,8 +480,8 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
               <span><b className="text-emerald-600">{sel.confirmations || 0}</b> confirmed</span>
               <span><b className="text-red-600">{sel.rejections || 0}</b> disputed</span>
               {(sel.reportCount || 0) > 1 && <span><b>{sel.reportCount}</b> reports</span>}
-              {sel.photoUrl && String(sel.photoUrl).startsWith('data:image') && (
-                <a href={sel.photoUrl} target="_blank" rel="noreferrer" className="ml-auto text-[#1A73E8] font-semibold">View photo</a>
+              {sel.hasPhoto && (
+                <a href={api.getPhotoUrl(pinKey(sel))} target="_blank" rel="noreferrer" className="ml-auto text-[#1A73E8] font-semibold">View photo</a>
               )}
             </div>
 
