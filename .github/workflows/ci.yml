@@ -88,6 +88,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            frontend/android/**/*.gradle*
+            frontend/android/**/gradle-wrapper.properties
       - name: Build web app and copy it into the Android project
         working-directory: frontend
         run: |
