@@ -105,7 +105,8 @@ async function requestOtp(rawPhone) {
   }
 
   const body = { success: true, message: `Code sent to ${maskPhone(phone)}`, expiresInSec: OTP_TTL_MS / 1000 };
-  if (provider() === 'dev') body.devCode = code; // demo mode only
+  // Demo mode only. Never returned in production unless the operator explicitly allows it.
+  if (provider() === 'dev' && (process.env.NODE_ENV !== 'production' || process.env.ALLOW_DEV_OTP === 'true')) body.devCode = code;
   return { status: 200, body };
 }
 

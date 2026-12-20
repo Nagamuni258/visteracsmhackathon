@@ -372,10 +372,33 @@ try {
 }
 
 // Connect to MongoDB on startup (skipped when the app is imported by tests)
+// Production must not run half-configured: refuse to start instead of losing data or leaking codes
+function checkProductionConfig() {
+  const problems = [];
+  if (!process.env.MONGO_URI) problems.push('MONGO_URI is not set (reports would be lost on restart)');
+  if (!process.env.AUTH_SECRET || process.env.AUTH_SECRET.length < 32) problems.push('AUTH_SECRET must be at least 32 characters');
+  if ((process.env.OTP_PROVIDER || 'dev') === 'dev' && process.env.ALLOW_DEV_OTP !== 'true') {
+    problems.push('OTP_PROVIDER=dev returns login codes in the API response; use twilio or msg91 (or set ALLOW_DEV_OTP=true for a private test server)');
+  }
+  return problems;
+}
+
 if (require.main === module) {
-  connectToMongo().catch(() => {
-    console.log('⚠️ Continuing with in-memory store only.');
-  }).finally(() => startExpirationCron());
+  if (IS_PROD) {
+    const problems = checkProductionConfig();
+    if (problems.length) {
+      console.error('❌ Refusing to start in production:\n  - ' + problems.join('\n  - '));
+      process.exit(1);
+    }
+    connectToMongo().then(() => startExpirationCron()).catch(err => {
+      console.error('❌ MongoDB connection failed in production; exiting so the host restarts us:', err.message);
+      process.exit(1);
+    });
+  } else {
+    connectToMongo().catch(() => {
+      console.log('⚠️ Continuing with in-memory store only.');
+    }).finally(() => startExpirationCron());
+  }
 }
 
 // ==========================================
@@ -483,6 +506,9 @@ app.get('/', (req, res) => {
 });
 
 app.get('/api/health', (req, res) => {
+  if (IS_PROD && !hazardsCollection) {
+    return res.status(503).json({ status: 'unavailable', mongoConnected: false });
+  }
   res.json({
     status: 'ok',
     message: 'RoadBump API is running',
@@ -1526,7 +1552,18 @@ function startServer() {
   } catch (_) {}
 }
 
-if (require.main === module) startServer();
+if (require.main === module) {
+  startServer();
+  // Render/containers send SIGTERM on deploy: finish in-flight requests, close the DB
+  const shutdown = (sig) => {
+    console.log(`${sig} received, shutting down`);
+    for (const c of sseClients) { try { c.end(); } catch { /* gone */ } }
+    Promise.resolve(mongoClient && mongoClient.close()).finally(() => process.exit(0));
+    setTimeout(() => process.exit(0), 8000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
 
 // For tests: the Express app without network listeners or a database
 module.exports = {

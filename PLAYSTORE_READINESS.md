@@ -43,7 +43,7 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 |---|------|--------|
 | 26 | Google Play developer account, app listing, screenshots, feature graphic | 🧑 |
 | 27 | Data safety form (location, phone number, photos, device ID) | 🧑 (draft in `docs/data-safety.md`) |
-| 28 | Production backend hosting with HTTPS + MongoDB Atlas | 🧑 |
+| 28 | Production backend hosting with HTTPS + MongoDB Atlas | 🔧 Render Blueprint (`render.yaml`) + step-by-step `DEPLOY.md`; server refuses to start in production without MongoDB, a 32+ char AUTH_SECRET or a real SMS provider. 🧑 create Render + Atlas accounts |
 | 29 | Real SMS provider (Twilio / MSG91) for OTP | 🧑 |
 | 30 | Real municipal API credentials (replace fake upload API) | 🧑 |
 | 31 | Train the classifier on real recorded drives | 🔧 Sensor check → 'Help improve detection' captures real bumps, user labels them, exports CSV for `ml/train_classifier.py --real`; 🧑 needs labelled drives |

@@ -1,0 +1,50 @@
+# Render Blueprint for the RoadBump API.
+# Render dashboard → New → Blueprint → pick this repo. Secrets marked
+# `sync: false` are entered in the dashboard; nothing secret lives in git.
+services:
+  - type: web
+    name: roadbump-api
+    runtime: node
+    region: singapore          # closest Render region to India
+    plan: free                 # free sleeps after ~15 min idle; use starter for always-on
+    rootDir: backend
+    buildCommand: npm ci --omit=dev
+    startCommand: node index.js
+    healthCheckPath: /api/health
+    autoDeploy: true           # redeploys on every push to main
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: TRUST_PROXY
+        value: "1"             # Render sits behind a proxy; needed for per-IP rate limits
+      # --- required secrets ---
+      - key: MONGO_URI
+        sync: false            # MongoDB Atlas connection string
+      - key: AUTH_SECRET
+        generateValue: true    # signs login tokens; keep stable across deploys
+      - key: ADMIN_API_KEY
+        generateValue: true    # x-admin-key for server scripts
+      - key: ADMIN_PHONES
+        sync: false            # e.g. +919876543210 (comma separated)
+      # --- sign-in codes: pick twilio or msg91 ---
+      - key: OTP_PROVIDER
+        value: twilio
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_FROM_NUMBER
+        sync: false
+      # --- optional ---
+      - key: CORS_ORIGINS
+        sync: false            # extra browser origins; the Android app origin is always allowed
+      - key: LLM_API_URL
+        sync: false            # OpenAI-compatible endpoint for City console AI triage
+      - key: LLM_API_KEY
+        sync: false
+      - key: GOOGLE_SHEETS_AUTO_UPLOAD_ENABLED
+        value: "false"
+      - key: GOVERNMENT_API_AUTO_UPLOAD_ENABLED
+        value: "false"
