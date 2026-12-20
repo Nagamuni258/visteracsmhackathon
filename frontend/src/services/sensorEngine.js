@@ -5,6 +5,7 @@
 
 import { api } from '../api';
 import { loadHazardModel, classifyWindow } from '../ml/hazardClassifier';
+import { t, speechLang } from '../i18n';
 
 // ---- geo helpers (shared with HUD via export) ----
 export function distanceMeters(lat1, lng1, lat2, lng2) {
@@ -430,12 +431,12 @@ class SensorEngine {
   speakAlert(type = 'pothole', distanceM = null) {
     if (this.isQuietHours() || this.config.voiceAlerts === false) return false;
     if (typeof window === 'undefined' || !window.speechSynthesis) return false;
-    const names = { pothole: 'Pothole', 'speed-breaker': 'Speed breaker', 'metal-plate': 'Metal plate' };
-    const name = names[type] || 'Road hazard';
-    const text = distanceM != null ? `${name} ahead, ${Math.max(5, Math.round(distanceM / 5) * 5)} meters` : `${name} ahead`;
+    const name = t(`type.${type}`) === `type.${type}` ? t('type.hazard') : t(`type.${type}`);
+    const text = distanceM != null ? t('voice.ahead', { type: name, m: Math.max(5, Math.round(distanceM / 5) * 5) }) : t('voice.aheadShort', { type: name });
     try {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
+      u.lang = speechLang();
       u.rate = 1.05;
       window.speechSynthesis.speak(u);
       return true;

@@ -4,15 +4,16 @@ import { sensorEngine } from '../services/sensorEngine';
 import { isNative, openAppSettings } from '../utils/nativeBridge';
 import { resetOnboarding } from './Onboarding';
 import { getCacheStats, clearTileCache } from '../utils/tileCache';
+import { t, LANGUAGES, setLanguage, detectLanguage } from '../i18n';
 
 const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.1.0';
 const SETTINGS_KEY = 'roadbump_settings';
 
 export function loadSettings() {
   try {
-    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, thresholdG: 0.35, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, thresholdG: 0.35, lang: detectLanguage(), ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
   } catch {
-    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, thresholdG: 0.35 };
+    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, thresholdG: 0.35, lang: detectLanguage() };
   }
 }
 
@@ -25,6 +26,7 @@ export function applySettings(s) {
   sensorEngine.config.voiceAlerts = s.voiceAlerts;
   sensorEngine.config.speedGateKmH = s.speedGateKmH;
   if (Number.isFinite(s.thresholdG)) sensorEngine.config.thresholdG = s.thresholdG;
+  setLanguage(s.lang);
 }
 
 function Row({ icon, title, subtitle, children, onClick, danger }) {
@@ -92,7 +94,7 @@ export default function SettingsSheet({
     <div className="fixed inset-0 z-[300] bg-black/40 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={onClose}>
       <div className="w-full max-w-md max-h-[88vh] overflow-y-auto bg-[#EEF2F7] rounded-t-3xl sm:rounded-3xl pb-safe" onClick={e => e.stopPropagation()}>
         <div className="sticky top-0 bg-[#EEF2F7] px-5 pt-4 pb-2 flex items-center justify-between z-10">
-          <h2 id="settings-title" className="text-lg font-extrabold text-slate-900">Settings</h2>
+          <h2 id="settings-title" className="text-lg font-extrabold text-slate-900">{t('settings.title')}</h2>
           <button type="button" aria-label="Close settings" onClick={onClose} className="w-9 h-9 rounded-full bg-white flex items-center justify-center text-slate-500">
             <span aria-hidden="true" className="material-symbols-outlined text-[20px]">close</span>
           </button>
@@ -100,66 +102,79 @@ export default function SettingsSheet({
 
         <div className="px-4 pb-4 flex flex-col gap-4">
           <section>
-            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Account</h3>
+            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('settings.account')}</h3>
             <div className="bg-white rounded-2xl overflow-hidden">
               {authUser ? (
                 <>
                   <Row icon="verified_user" title={authUser.phoneMasked} subtitle={authUser.role === 'admin' ? 'Signed in • municipal admin' : 'Signed in'} />
-                  <Row icon="logout" title="Sign out" onClick={() => { api.signOut(); onSignedOut(); onToast('Signed out'); }} />
-                  <Row icon="delete_forever" title="Delete account" subtitle="Deletes your movement logs and votes; your reports stay anonymous" danger onClick={() => setConfirmDelete(true)} />
+                  <Row icon="logout" title={t('settings.signOut')} onClick={() => { api.signOut(); onSignedOut(); onToast('Signed out'); }} />
+                  <Row icon="delete_forever" title={t('settings.delete')} subtitle={t('settings.deleteHint')} danger onClick={() => setConfirmDelete(true)} />
                 </>
               ) : (
-                <Row icon="login" title="Sign in with phone" subtitle="Needed to report and vote when the server requires it" onClick={onSignIn} />
+                <Row icon="login" title={t('settings.signIn')} subtitle={t('settings.signInHint')} onClick={onSignIn} />
               )}
             </div>
           </section>
 
           <section>
-            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Alerts</h3>
-            <div className="bg-white rounded-2xl overflow-hidden">
-              <Row icon="record_voice_over" title="Voice alerts" subtitle={'"Pothole ahead, 50 meters"'}>
-                <Toggle label="Voice alerts" on={settings.voiceAlerts} onChange={v => update({ voiceAlerts: v })} />
-              </Row>
-              <Row icon="flash_on" title="Night flash" subtitle="Flash the screen near hazards when it is dark">
-                <Toggle label="Night flash" on={settings.nightFlash} onChange={v => update({ nightFlash: v })} />
-              </Row>
-              <Row icon="bedtime" title="Quiet hours" subtitle="10 PM – 5 AM: no sound, vibration and flash only" />
+            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('settings.language')}</h3>
+            <div className="bg-white rounded-2xl p-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label={t('settings.language')}>
+              {LANGUAGES.map(l => (
+                <button key={l.id} type="button" role="radio" aria-checked={settings.lang === l.id} lang={l.id}
+                  onClick={() => update({ lang: l.id })}
+                  className={`h-11 rounded-xl text-sm font-bold ${settings.lang === l.id ? 'bg-[#1A73E8] text-white' : 'bg-slate-100 text-slate-700'}`}>
+                  {l.label}
+                </button>
+              ))}
             </div>
           </section>
 
           <section>
-            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Detection</h3>
+            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('settings.alerts')}</h3>
             <div className="bg-white rounded-2xl overflow-hidden">
-              <Row icon="speed" title="Auto-report speed" subtitle="Bumps are reported automatically only above this speed">
+              <Row icon="record_voice_over" title={t('settings.voice')} subtitle={'"Pothole ahead, 50 meters"'}>
+                <Toggle label="Voice alerts" on={settings.voiceAlerts} onChange={v => update({ voiceAlerts: v })} />
+              </Row>
+              <Row icon="flash_on" title={t('settings.nightFlash')} subtitle={t('settings.nightFlashHint')}>
+                <Toggle label="Night flash" on={settings.nightFlash} onChange={v => update({ nightFlash: v })} />
+              </Row>
+              <Row icon="bedtime" title={t('settings.quiet')} subtitle={t('settings.quietHint')} />
+            </div>
+          </section>
+
+          <section>
+            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('settings.detection')}</h3>
+            <div className="bg-white rounded-2xl overflow-hidden">
+              <Row icon="speed" title={t('settings.speed')} subtitle={t('settings.speedHint')}>
                 <select aria-label="Auto-report speed" value={settings.speedGateKmH}
                   onChange={e => update({ speedGateKmH: Number(e.target.value) })}
                   className="rounded-xl border-slate-200 text-sm py-1.5 pl-2 pr-7">
                   {[10, 15, 20, 30].map(v => <option key={v} value={v}>{v} km/h</option>)}
                 </select>
               </Row>
-              <Row icon="satellite_alt" title="Background detection"
-                subtitle={isNative() ? 'Keep detecting with the screen off (shows a notification)' : 'Available in the Android app'}>
+              <Row icon="satellite_alt" title={t('settings.background')}
+                subtitle={isNative() ? t('settings.backgroundHint') : 'Available in the Android app'}>
                 <Toggle label="Background detection" on={bgDetection} onChange={onToggleBackground} disabled={!isNative()} />
               </Row>
             </div>
           </section>
 
           <section>
-            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Offline map</h3>
+            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('settings.offline')}</h3>
             <div className="bg-white rounded-2xl overflow-hidden">
-              <Row icon="map" title="Saved map tiles"
+              <Row icon="map" title={t('settings.tiles')}
                 subtitle={tiles ? `${tiles.tiles} of ${tiles.maxTiles} tiles${tiles.bytes ? ` • app storage ${(tiles.bytes / 1048576).toFixed(0)} MB` : ''}. Areas you view are kept for offline use.` : 'Checking…'} />
-              <Row icon="delete_sweep" title="Clear saved map" onClick={async () => { await clearTileCache(); setTiles(await getCacheStats()); onToast('Saved map tiles cleared'); }} />
+              <Row icon="delete_sweep" title={t('settings.clearTiles')} onClick={async () => { await clearTileCache(); setTiles(await getCacheStats()); onToast('Saved map tiles cleared'); }} />
             </div>
           </section>
 
           <section>
-            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">About</h3>
+            <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('settings.about')}</h3>
             <div className="bg-white rounded-2xl overflow-hidden">
-              {privacyUrl && <Row icon="policy" title="Privacy policy" onClick={() => window.open(privacyUrl, '_blank')} />}
-              {isNative() && <Row icon="app_settings_alt" title="App permissions" subtitle="Location, camera, notifications" onClick={openAppSettings} />}
-              <Row icon="school" title="Show intro again" onClick={() => { resetOnboarding(); window.location.reload(); }} />
-              <Row icon="info" title="Version" subtitle={`RoadBump ${APP_VERSION}`} onClick={() => setDevTaps(t => t + 1)} />
+              {privacyUrl && <Row icon="policy" title={t('settings.privacy')} onClick={() => window.open(privacyUrl, '_blank')} />}
+              {isNative() && <Row icon="app_settings_alt" title={t('settings.permissions')} subtitle="Location, camera, notifications" onClick={openAppSettings} />}
+              <Row icon="school" title={t('settings.intro')} onClick={() => { resetOnboarding(); window.location.reload(); }} />
+              <Row icon="info" title={t('settings.version')} subtitle={`RoadBump ${APP_VERSION}`} onClick={() => setDevTaps(n => n + 1)} />
             </div>
           </section>
 

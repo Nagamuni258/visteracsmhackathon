@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import { checkPermissions, requestPermissions, openAppSettings, isNative } from '../utils/nativeBridge';
+import { t } from '../i18n';
 
 const KEY = 'roadbump_onboarding';
 const VERSION = 1;
@@ -37,18 +38,18 @@ function PermissionCard({ icon, title, why, state, onAllow, optional }) {
       <div className="flex items-start gap-3">
         <span aria-hidden="true" className="material-symbols-outlined text-[28px] text-[#F97316]">{icon}</span>
         <div className="flex-1">
-          <p className="text-sm font-bold text-slate-900">{title} {optional && <span className="font-normal text-slate-500">(optional)</span>}</p>
+          <p className="text-sm font-bold text-slate-900">{title} {optional && <span className="font-normal text-slate-500">{t('onb.optional')}</span>}</p>
           <p className="text-xs text-slate-600 mt-0.5">{why}</p>
         </div>
       </div>
       {granted(state) ? (
-        <p className="text-sm font-bold text-emerald-600 flex items-center gap-1.5"><span aria-hidden="true" className="material-symbols-outlined text-[20px]">check_circle</span> Allowed</p>
+        <p className="text-sm font-bold text-emerald-600 flex items-center gap-1.5"><span aria-hidden="true" className="material-symbols-outlined text-[20px]">check_circle</span> {t('onb.allowed')}</p>
       ) : blocked(state) && isNative() ? (
         <button type="button" onClick={openAppSettings} className="h-11 rounded-xl bg-slate-100 text-sm font-bold text-slate-700">
-          Blocked: open Android settings
+          {t('onb.blocked')}
         </button>
       ) : (
-        <button type="button" onClick={onAllow} className="h-11 rounded-xl bg-[#1A73E8] text-white text-sm font-bold">Allow</button>
+        <button type="button" onClick={onAllow} className="h-11 rounded-xl bg-[#1A73E8] text-white text-sm font-bold">{t('onb.allow')}</button>
       )}
     </div>
   );
@@ -84,13 +85,13 @@ export default function Onboarding({ onDone }) {
           <div className="w-24 h-24 rounded-[28px] mx-auto flex items-center justify-center shadow-lg" style={{ background: 'linear-gradient(45deg, #FBBF24, #F97316)' }}>
             <span aria-hidden="true" className="material-symbols-outlined text-white text-[56px]">minor_crash</span>
           </div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Welcome to RoadBump</h1>
-          <p className="text-sm text-slate-600">Drivers warning drivers about potholes, speed breakers and loose metal plates.</p>
+          <h1 className="text-2xl font-extrabold text-slate-900">{t('onb.welcome')}</h1>
+          <p className="text-sm text-slate-600">{t('onb.tagline')}</p>
           <ul className="text-left flex flex-col gap-3 bg-white rounded-2xl p-4">
             {[
-              ['notifications_active', 'Get warned before you reach a hazard', 'Voice, vibration and screen alerts within 200 m.'],
-              ['sensors', 'Report bumps automatically', 'Your phone feels the jolt while you drive and pins it on the map.'],
-              ['groups', 'Confirm what others reported', 'Three confirmations make a hazard verified for everyone.']
+              ['notifications_active', t('onb.f1'), t('onb.f1d')],
+              ['sensors', t('onb.f2'), t('onb.f2d')],
+              ['groups', t('onb.f3'), t('onb.f3d')]
             ].map(([icon, t, d]) => (
               <li key={t} className="flex gap-3">
                 <span aria-hidden="true" className="material-symbols-outlined text-[#F97316]">{icon}</span>
@@ -100,46 +101,46 @@ export default function Onboarding({ onDone }) {
           </ul>
         </>
       ),
-      next: 'Get started'
+      next: t('onb.start')
     },
     {
       body: (
         <>
-          <h1 className="text-xl font-extrabold text-slate-900">Permissions</h1>
-          <p className="text-sm text-slate-600">RoadBump asks only for what each feature needs. You can change these any time in Android settings.</p>
-          <PermissionCard icon="location_on" title="Location"
-            why="Needed to warn you about hazards ahead and to put your reports in the right place. Used while the app is open, and in the background only if you turn on background detection."
+          <h1 className="text-xl font-extrabold text-slate-900">{t('onb.perms')}</h1>
+          <p className="text-sm text-slate-600">{t('onb.permsIntro')}</p>
+          <PermissionCard icon="location_on" title={t('onb.location')}
+            why={t('onb.locationWhy')}
             state={perms.location} onAllow={() => ask(['location'])} />
-          <PermissionCard icon="photo_camera" title="Camera" optional
-            why="Only to take a photo when you report a hazard."
+          <PermissionCard icon="photo_camera" title={t('onb.camera')} optional
+            why={t('onb.cameraWhy')}
             state={perms.camera} onAllow={() => ask(['camera'])} />
           {isNative() && (
-            <PermissionCard icon="notifications" title="Notifications" optional
-              why="Shows a notification while background detection is running."
+            <PermissionCard icon="notifications" title={t('onb.notif')} optional
+              why={t('onb.notifWhy')}
               state={perms.notifications} onAllow={() => ask(['notifications'])} />
           )}
         </>
       ),
-      next: granted(perms.location) ? 'Continue' : 'Continue without location'
+      next: granted(perms.location) ? t('onb.continue') : t('onb.continueNoLoc')
     },
     {
       body: (
         <>
-          <h1 className="text-xl font-extrabold text-slate-900">Your data</h1>
+          <h1 className="text-xl font-extrabold text-slate-900">{t('onb.data')}</h1>
           <div className="bg-white rounded-2xl p-4 text-left flex flex-col gap-2 text-sm text-slate-700">
-            <p>• Hazard reports (type, location, photo) are <b>public</b> on the map and may be shared with road departments to get them fixed.</p>
-            <p>• Your phone number, device ID and movement log are <b>never shown</b> to other users.</p>
-            <p>• Motion data stays on your phone; only detected hazards are sent.</p>
-            <p>• You can delete your account and data in Settings.</p>
-            {privacyUrl && <button type="button" onClick={() => window.open(privacyUrl, '_blank')} className="text-left text-[#1A73E8] font-semibold">Read the full privacy policy</button>}
+            <p>• {t('onb.d1')}</p>
+            <p>• {t('onb.d2')}</p>
+            <p>• {t('onb.d3')}</p>
+            <p>• {t('onb.d4')}</p>
+            {privacyUrl && <button type="button" onClick={() => window.open(privacyUrl, '_blank')} className="text-left text-[#1A73E8] font-semibold">{t('onb.readPolicy')}</button>}
           </div>
           <label className="flex items-start gap-3 text-left bg-white rounded-2xl p-4 cursor-pointer">
             <input type="checkbox" checked={agreed} onChange={e => setAgreed(e.target.checked)} className="mt-0.5 w-5 h-5 rounded text-[#1A73E8]" />
-            <span className="text-sm text-slate-700">I agree to the privacy policy and understand that my reports are public.</span>
+            <span className="text-sm text-slate-700">{t('onb.agree')}</span>
           </label>
         </>
       ),
-      next: 'Start using RoadBump',
+      next: t('onb.finish'),
       disabled: !agreed
     }
   ];
@@ -158,7 +159,7 @@ export default function Onboarding({ onDone }) {
             {s.next}
           </button>
           {step > 0 && (
-            <button type="button" onClick={() => setStep(step - 1)} className="h-10 text-sm font-semibold text-slate-500">Back</button>
+            <button type="button" onClick={() => setStep(step - 1)} className="h-10 text-sm font-semibold text-slate-500">{t('onb.back')}</button>
           )}
         </div>
       </div>

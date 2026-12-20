@@ -8,6 +8,7 @@ import SensorScreen from './screens/SensorScreen';
 import CivicScreen from './screens/CivicScreen';
 import LoginSheet from './components/LoginSheet';
 import Onboarding, { needsOnboarding } from './components/Onboarding';
+import { t } from './i18n';
 import SettingsSheet, { loadSettings, saveSettings, applySettings } from './components/SettingsSheet';
 import {
   getLightLevel, startBackgroundDetection, stopBackgroundDetection,
@@ -248,7 +249,7 @@ export default function App() {
               type="button"
             >
               <span aria-hidden="true" className="material-symbols-outlined text-[16px] leading-none">{authUser ? 'verified_user' : 'login'}</span>
-              <span className="text-[10px] font-extrabold leading-none mt-0.5 uppercase">{authUser ? 'Me' : 'Login'}</span>
+              <span className="text-[10px] font-extrabold leading-none mt-0.5 uppercase">{authUser ? t('header.me') : t('header.login')}</span>
             </button>
             <button
               onClick={() => setShowSettings(true)}
@@ -280,7 +281,7 @@ export default function App() {
       )}
 
       {/* Screen Container */}
-      <main className="flex-1 w-full max-w-lg mx-auto">
+      <main key={settings.lang} className="flex-1 w-full max-w-lg mx-auto">
         {activeTab === 'hud' && (
           <HudScreen
             onToast={showToast}
@@ -423,7 +424,7 @@ export default function App() {
             type="button"
           >
             <span aria-hidden="true" className="material-symbols-outlined text-[22px]">speed</span>
-            <span className="text-[10px] tracking-tight">HUD</span>
+            <span className="text-[10px] tracking-tight">{t('nav.hud')}</span>
           </button>
 
           {/* Map */}
@@ -438,7 +439,7 @@ export default function App() {
             type="button"
           >
             <span aria-hidden="true" className="material-symbols-outlined text-[22px]">explore</span>
-            <span className="text-[10px] tracking-tight">Map</span>
+            <span className="text-[10px] tracking-tight">{t('nav.map')}</span>
           </button>
 
           {/* Report */}
@@ -453,7 +454,7 @@ export default function App() {
             type="button"
           >
             <span aria-hidden="true" className="material-symbols-outlined text-[22px]">photo_camera</span>
-            <span className="text-[10px] tracking-tight">Report</span>
+            <span className="text-[10px] tracking-tight">{t('nav.report')}</span>
           </button>
 
           {/* Sensor */}
@@ -468,7 +469,7 @@ export default function App() {
             type="button"
           >
             <span aria-hidden="true" className="material-symbols-outlined text-[22px]">tune</span>
-            <span className="text-[10px] tracking-tight">Sensor</span>
+            <span className="text-[10px] tracking-tight">{t('nav.sensor')}</span>
           </button>
 
           {isAdmin && (
@@ -483,7 +484,7 @@ export default function App() {
             type="button"
           >
             <span aria-hidden="true" className="material-symbols-outlined text-[22px]">policy</span>
-            <span className="text-[10px] tracking-tight">Civic</span>
+            <span className="text-[10px] tracking-tight">{t('nav.civic')}</span>
           </button>
           )}
         </div>

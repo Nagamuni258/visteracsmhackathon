@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { sensorEngine, sameDirection, bearingDegrees, headingDiff } from '../services/sensorEngine';
 import { api } from '../api';
 import { tripRecorder } from '../services/tripRecorder';
+import { t } from '../i18n';
 import { requestPermissions, openAppSettings } from '../utils/nativeBridge';
 
 // Helper to compute exact distance in meters using Haversine formula
@@ -352,7 +353,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
   const hasTarget = currentDistanceMeters != null;
   const isCriticalProximity = hasTarget && currentDistanceMeters <= 10;
   const isImpactImminent = hasTarget && currentDistanceMeters <= 4;
-  const hazardName = { pothole: 'Pothole', 'speed-breaker': 'Speed Breaker', 'metal-plate': 'Metal Plate' }[nearestHazard?.type] || 'Hazard';
+  const hazardName = ['pothole', 'speed-breaker', 'metal-plate'].includes(nearestHazard?.type) ? t(`type.${nearestHazard.type}`) : t('type.hazard');
 
   return (
     <div className="flex flex-col relative w-full screen-top-safe screen-bottom-safe px-4 gap-4 max-w-md mx-auto animate-fadeIn">
@@ -460,7 +461,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
           <div className="flex items-baseline justify-between">
             <h3 className="text-xl font-extrabold text-clay-dark tracking-tight leading-tight">
               {!hasTarget ? (
-                <span className="text-emerald-700">{userLocation.isRealGps ? 'Road clear ahead' : 'Getting your location…'}</span>
+                <span className="text-emerald-700">{userLocation.isRealGps ? t('radar.clear') : t('radar.locating')}</span>
               ) : isImpactImminent ? (
                 <span className="text-red-600 animate-pulse">IMPACT IMMINENT ({currentDistanceMeters}m)!</span>
               ) : isCriticalProximity ? (

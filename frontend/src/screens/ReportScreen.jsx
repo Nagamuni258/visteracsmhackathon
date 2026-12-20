@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { requestPermissions, openAppSettings } from '../utils/nativeBridge';
+import { t } from '../i18n';
 
 const TYPES = [
-  { id: 'pothole', label: 'Pothole', icon: 'warning' },
-  { id: 'speed-breaker', label: 'Speed breaker', icon: 'speed' },
-  { id: 'metal-plate', label: 'Metal plate', icon: 'shield' }
+  { id: 'pothole', icon: 'warning' },
+  { id: 'speed-breaker', icon: 'speed' },
+  { id: 'metal-plate', icon: 'shield' }
 ];
 const SEVERITIES = [
   { level: 1, label: 'Minor', hint: 'Small, easy to avoid', color: '#10b981' },
@@ -61,7 +62,7 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
   }, []);
 
   const stopCamera = () => {
-    if (streamRef.current) streamRef.current.getTracks().forEach(t => t.stop());
+    if (streamRef.current) streamRef.current.getTracks().forEach(track => track.stop());
     streamRef.current = null;
     setCameraOn(false);
   };
@@ -147,21 +148,21 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
       <div className="screen-top-safe screen-bottom-safe px-4 max-w-md mx-auto flex flex-col items-center text-center gap-4 pt-10">
         <span aria-hidden="true" className="material-symbols-outlined text-[64px] text-emerald-500">task_alt</span>
         <h2 className="text-xl font-extrabold text-slate-900">
-          {result.queued ? 'Saved offline' : result.merged ? 'Added to an existing report' : 'Report sent'}
+          {result.queued ? t('report.queued') : result.merged ? t('report.merged') : t('report.sent')}
         </h2>
         <p className="text-sm text-slate-600">
           {result.queued
-            ? 'You are offline. The report is saved on your phone and will be sent automatically when you reconnect.'
+            ? t('report.queuedBody')
             : result.merged
-              ? 'Someone already reported this hazard here. Your report was counted towards it.'
-              : 'It is on the map as unverified. It becomes verified once 3 other people confirm it.'}
+              ? t('report.mergedBody')
+              : t('report.sentBody')}
         </p>
         <div className="flex gap-2 w-full">
           {!result.queued && result.pin && (
             <button type="button" className="flex-1 h-12 rounded-2xl bg-[#1A73E8] text-white font-bold"
-              onClick={() => onApproveAndNavigateToMap && onApproveAndNavigateToMap(result.pin)}>View on map</button>
+              onClick={() => onApproveAndNavigateToMap && onApproveAndNavigateToMap(result.pin)}>{t('report.viewMap')}</button>
           )}
-          <button type="button" className="flex-1 h-12 rounded-2xl bg-white border border-slate-200 font-bold text-slate-700" onClick={reset}>Report another</button>
+          <button type="button" className="flex-1 h-12 rounded-2xl bg-white border border-slate-200 font-bold text-slate-700" onClick={reset}>{t('report.another')}</button>
         </div>
       </div>
     );
@@ -169,7 +170,7 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
 
   return (
     <div className="screen-top-safe screen-bottom-safe px-4 max-w-md mx-auto flex flex-col gap-4">
-      <h1 className="text-xl font-extrabold text-slate-900 pt-2">Report a hazard</h1>
+      <h1 className="text-xl font-extrabold text-slate-900 pt-2">{t('report.title')}</h1>
 
       {/* 1. Photo */}
       <section className="bg-white rounded-3xl p-3 flex flex-col gap-3 shadow-sm">
@@ -181,7 +182,7 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
           ) : (
             <div className="flex flex-col items-center gap-2 text-slate-300 px-6 text-center">
               <span aria-hidden="true" className="material-symbols-outlined text-[48px]">photo_camera</span>
-              <span className="text-sm">Take a clear photo of the hazard from a safe place</span>
+              <span className="text-sm">{t('report.photoHint')}</span>
               {cameraError && <span className="text-xs text-amber-300">{cameraError}</span>}
               {cameraError && cameraError.startsWith('Camera permission') && (
                 <button type="button" className="mt-1 h-9 px-3 rounded-xl bg-white text-slate-800 text-xs font-bold" onClick={openAppSettings}>Open Android settings</button>
@@ -192,49 +193,49 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
         <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={onFile} />
         <div className="flex gap-2">
           {photo ? (
-            <button type="button" className="flex-1 h-11 rounded-xl bg-slate-100 font-bold text-slate-700" onClick={() => { setPhoto(null); startCamera(); }}>Retake</button>
+            <button type="button" className="flex-1 h-11 rounded-xl bg-slate-100 font-bold text-slate-700" onClick={() => { setPhoto(null); startCamera(); }}>{t('report.retake')}</button>
           ) : cameraOn ? (
             <button type="button" className="flex-1 h-11 rounded-xl bg-[#EA4335] text-white font-bold flex items-center justify-center gap-1.5" onClick={capture}>
-              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">camera</span> Capture
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">camera</span> {t('report.capture')}
             </button>
           ) : (
             <button type="button" className="flex-1 h-11 rounded-xl bg-[#EA4335] text-white font-bold flex items-center justify-center gap-1.5" onClick={startCamera}>
-              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">photo_camera</span> Open camera
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">photo_camera</span> {t('report.openCamera')}
             </button>
           )}
           <button type="button" className="h-11 px-4 rounded-xl bg-slate-100 font-bold text-slate-700" onClick={() => { stopCamera(); fileRef.current && fileRef.current.click(); }}>
-            Choose photo
+            {t('report.choose')}
           </button>
         </div>
       </section>
 
       {/* 2. What and how bad */}
       <section className="bg-white rounded-3xl p-4 flex flex-col gap-3 shadow-sm">
-        <h2 className="text-sm font-bold text-slate-700">What is it?</h2>
+        <h2 className="text-sm font-bold text-slate-700">{t('report.what')}</h2>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Hazard type">
-          {TYPES.map(t => (
-            <button key={t.id} type="button" role="radio" aria-checked={type === t.id} onClick={() => setType(t.id)}
-              className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-0.5 text-xs font-bold ${type === t.id ? 'border-[#1A73E8] bg-blue-50 text-[#1A73E8]' : 'border-slate-200 text-slate-600'}`}>
-              <span aria-hidden="true" className="material-symbols-outlined text-[22px]">{t.icon}</span>{t.label}
+          {TYPES.map(ty => (
+            <button key={ty.id} type="button" role="radio" aria-checked={type === ty.id} onClick={() => setType(ty.id)}
+              className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-0.5 text-xs font-bold ${type === ty.id ? 'border-[#1A73E8] bg-blue-50 text-[#1A73E8]' : 'border-slate-200 text-slate-600'}`}>
+              <span aria-hidden="true" className="material-symbols-outlined text-[22px]">{ty.icon}</span>{t(`type.${ty.id}`)}
             </button>
           ))}
         </div>
-        <h2 className="text-sm font-bold text-slate-700 pt-1">How bad?</h2>
+        <h2 className="text-sm font-bold text-slate-700 pt-1">{t('report.howBad')}</h2>
         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Severity">
           {SEVERITIES.map(s => (
             <button key={s.level} type="button" role="radio" aria-checked={severity === s.level} onClick={() => setSeverity(s.level)}
               className={`rounded-2xl border px-3 py-2 text-left ${severity === s.level ? 'border-2' : 'border-slate-200'}`}
               style={severity === s.level ? { borderColor: s.color, background: `${s.color}14` } : undefined}>
               <span className="flex items-center gap-1.5 text-sm font-bold text-slate-800">
-                <span className="w-2.5 h-2.5 rounded-full" style={{ background: s.color }} />{s.label}
+                <span className="w-2.5 h-2.5 rounded-full" style={{ background: s.color }} />{t(`sev.${s.label}`)}
               </span>
-              <span className="block text-[11px] text-slate-500">{s.hint}</span>
+              <span className="block text-[11px] text-slate-500">{t(`sevhint.${s.level}`)}</span>
             </button>
           ))}
         </div>
-        <label htmlFor="report-note" className="text-sm font-bold text-slate-700 pt-1">Note <span className="font-normal text-slate-500">(optional)</span></label>
+        <label htmlFor="report-note" className="text-sm font-bold text-slate-700 pt-1">{t('report.note')} <span className="font-normal text-slate-500">{t('report.optional')}</span></label>
         <textarea id="report-note" rows={2} maxLength={280} value={note} onChange={e => setNote(e.target.value)}
-          placeholder="e.g. deep, filled with water, left lane"
+          placeholder={t('report.notePlaceholder')}
           className="rounded-2xl border-slate-200 text-sm" />
       </section>
 
@@ -242,9 +243,9 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
       <section className="bg-white rounded-3xl p-4 flex items-center gap-3 shadow-sm">
         <span aria-hidden="true" className={`material-symbols-outlined text-[26px] ${gpsOk ? 'text-emerald-500' : 'text-amber-500'}`}>{gpsOk ? 'location_on' : 'location_searching'}</span>
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-bold text-slate-800">{gpsOk ? 'Location locked' : fix ? 'Improving accuracy…' : 'Finding your location…'}</p>
+          <p className="text-sm font-bold text-slate-800">{gpsOk ? t('report.locked') : fix ? t('report.improving') : t('report.finding')}</p>
           <p className="text-xs text-slate-500 font-mono truncate">
-            {fix ? `${fix.lat.toFixed(5)}, ${fix.lng.toFixed(5)} • ±${fix.acc} m` : gpsError || 'Stand near the hazard'}
+            {fix ? `${fix.lat.toFixed(5)}, ${fix.lng.toFixed(5)} • ±${fix.acc} m` : gpsError || t('report.standNear')}
           </p>
         </div>
         {!fix && gpsError && gpsError.startsWith('Location permission') && (
@@ -257,9 +258,9 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
 
       <button type="button" disabled={!canSubmit} onClick={submit}
         className="h-14 rounded-2xl bg-[#1A73E8] text-white font-extrabold text-base disabled:bg-slate-300 disabled:text-slate-500">
-        {submitting ? 'Sending…' : !photo ? 'Add a photo to continue' : !gpsOk ? 'Waiting for accurate location' : 'Send report'}
+        {submitting ? t('report.sending') : !photo ? t('report.needPhoto') : !gpsOk ? t('report.needGps') : t('report.send')}
       </button>
-      <p className="text-[11px] text-slate-500 text-center -mt-2">Your report is public on the map. Your phone number is never shown.</p>
+      <p className="text-[11px] text-slate-500 text-center -mt-2">{t('report.public')}</p>
     </div>
   );
 }

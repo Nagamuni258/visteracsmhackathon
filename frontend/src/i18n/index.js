@@ -1,0 +1,228 @@
+// Minimal i18n: t('key', { n: 3 }) with English fallback.
+// Hindi and Telugu strings were machine-assisted; have a native speaker review
+// them before release (see PLAYSTORE_READINESS.md).
+
+export const LANGUAGES = [
+  { id: 'en', label: 'English', speech: 'en-IN' },
+  { id: 'hi', label: 'हिन्दी', speech: 'hi-IN' },
+  { id: 'te', label: 'తెలుగు', speech: 'te-IN' }
+];
+
+const STRINGS = {
+  en: {
+    'nav.hud': 'HUD', 'nav.map': 'Map', 'nav.report': 'Report', 'nav.sensor': 'Sensor', 'nav.civic': 'Civic',
+    'header.login': 'Login', 'header.me': 'Me',
+    'type.pothole': 'Pothole', 'type.speed-breaker': 'Speed breaker', 'type.metal-plate': 'Metal plate', 'type.hazard': 'Hazard',
+    'sev.Minor': 'Minor', 'sev.Moderate': 'Moderate', 'sev.Severe': 'Severe', 'sev.Critical': 'Critical',
+    'status.verified': 'verified', 'status.flagged': 'flagged', 'status.faded': 'faded', 'status.provisional': 'unverified', 'status.unverified': 'unverified', 'status.resolved': 'repaired',
+    'voice.ahead': '{type} ahead, {m} meters', 'voice.aheadShort': '{type} ahead',
+    'radar.clear': 'Road clear ahead', 'radar.locating': 'Getting your location…',
+    'map.all': 'All', 'map.verified': 'Verified', 'map.critical': 'Critical', 'map.unverified': 'Unverified', 'map.speedbreakers': 'Speed breakers',
+    'map.nearby': 'Nearby ({n})', 'map.hideList': 'Hide list', 'map.report': 'Report',
+    'map.addHere': 'Add a hazard here?', 'map.cancel': 'Cancel', 'map.add': 'Add',
+    'map.fromYou': 'from you', 'map.confirmed': '{n} confirmed', 'map.disputed': '{n} disputed',
+    'map.stillThere': 'Still there', 'map.notThere': 'Not there', 'map.viewPhoto': 'View photo',
+    'map.offline': 'Offline: showing map areas you viewed before. New reports are saved and sent later.',
+    'map.noMatch': 'No hazards match this filter.', 'map.loading': 'Loading hazards…',
+    'report.title': 'Report a hazard', 'report.photoHint': 'Take a clear photo of the hazard from a safe place',
+    'report.openCamera': 'Open camera', 'report.capture': 'Capture', 'report.retake': 'Retake', 'report.choose': 'Choose photo',
+    'report.what': 'What is it?', 'report.howBad': 'How bad?', 'report.note': 'Note', 'report.optional': '(optional)',
+    'report.notePlaceholder': 'e.g. deep, filled with water, left lane',
+    'report.locked': 'Location locked', 'report.improving': 'Improving accuracy…', 'report.finding': 'Finding your location…',
+    'report.standNear': 'Stand near the hazard',
+    'report.send': 'Send report', 'report.sending': 'Sending…', 'report.needPhoto': 'Add a photo to continue', 'report.needGps': 'Waiting for accurate location',
+    'report.public': 'Your report is public on the map. Your phone number is never shown.',
+    'report.sent': 'Report sent', 'report.merged': 'Added to an existing report', 'report.queued': 'Saved offline',
+    'report.sentBody': 'It is on the map as unverified. It becomes verified once 3 other people confirm it.',
+    'report.mergedBody': 'Someone already reported this hazard here. Your report was counted towards it.',
+    'report.queuedBody': 'You are offline. The report is saved on your phone and will be sent automatically when you reconnect.',
+    'report.viewMap': 'View on map', 'report.another': 'Report another',
+    'sevhint.1': 'Small, easy to avoid', 'sevhint.2': 'Uncomfortable, slow down', 'sevhint.3': 'Can damage tyres', 'sevhint.4': 'Dangerous, especially for bikes',
+    'settings.title': 'Settings', 'settings.account': 'Account', 'settings.signIn': 'Sign in with phone',
+    'settings.signInHint': 'Needed to report and vote when the server requires it',
+    'settings.signOut': 'Sign out', 'settings.delete': 'Delete account',
+    'settings.deleteHint': 'Deletes your movement logs and votes; your reports stay anonymous',
+    'settings.alerts': 'Alerts', 'settings.voice': 'Voice alerts', 'settings.nightFlash': 'Night flash',
+    'settings.nightFlashHint': 'Flash the screen near hazards when it is dark',
+    'settings.quiet': 'Quiet hours', 'settings.quietHint': '10 PM – 5 AM: no sound, vibration and flash only',
+    'settings.detection': 'Detection', 'settings.speed': 'Auto-report speed', 'settings.speedHint': 'Bumps are reported automatically only above this speed',
+    'settings.background': 'Background detection', 'settings.backgroundHint': 'Keep detecting with the screen off (shows a notification)',
+    'settings.language': 'Language',
+    'settings.offline': 'Offline map', 'settings.tiles': 'Saved map tiles', 'settings.clearTiles': 'Clear saved map',
+    'settings.about': 'About', 'settings.privacy': 'Privacy policy', 'settings.permissions': 'App permissions',
+    'settings.intro': 'Show intro again', 'settings.version': 'Version',
+    'onb.welcome': 'Welcome to RoadBump', 'onb.tagline': 'Drivers warning drivers about potholes, speed breakers and loose metal plates.',
+    'onb.f1': 'Get warned before you reach a hazard', 'onb.f1d': 'Voice, vibration and screen alerts within 200 m.',
+    'onb.f2': 'Report bumps automatically', 'onb.f2d': 'Your phone feels the jolt while you drive and pins it on the map.',
+    'onb.f3': 'Confirm what others reported', 'onb.f3d': 'Three confirmations make a hazard verified for everyone.',
+    'onb.start': 'Get started', 'onb.perms': 'Permissions',
+    'onb.permsIntro': 'RoadBump asks only for what each feature needs. You can change these any time in Android settings.',
+    'onb.location': 'Location', 'onb.locationWhy': 'Needed to warn you about hazards ahead and to put your reports in the right place. Used while the app is open, and in the background only if you turn on background detection.',
+    'onb.camera': 'Camera', 'onb.cameraWhy': 'Only to take a photo when you report a hazard.',
+    'onb.notif': 'Notifications', 'onb.notifWhy': 'Shows a notification while background detection is running.',
+    'onb.optional': '(optional)',
+    'onb.allow': 'Allow', 'onb.allowed': 'Allowed', 'onb.blocked': 'Blocked: open Android settings',
+    'onb.continue': 'Continue', 'onb.continueNoLoc': 'Continue without location', 'onb.back': 'Back',
+    'onb.data': 'Your data',
+    'onb.d1': 'Hazard reports (type, location, photo) are public on the map and may be shared with road departments to get them fixed.',
+    'onb.d2': 'Your phone number, device ID and movement log are never shown to other users.',
+    'onb.d3': 'Motion data stays on your phone; only detected hazards are sent.',
+    'onb.d4': 'You can delete your account and data in Settings.',
+    'onb.readPolicy': 'Read the full privacy policy',
+    'onb.agree': 'I agree to the privacy policy and understand that my reports are public.',
+    'onb.finish': 'Start using RoadBump'
+  },
+
+  hi: {
+    'nav.hud': 'HUD', 'nav.map': 'नक्शा', 'nav.report': 'रिपोर्ट', 'nav.sensor': 'सेंसर', 'nav.civic': 'नगर',
+    'header.login': 'लॉगिन', 'header.me': 'मैं',
+    'type.pothole': 'गड्ढा', 'type.speed-breaker': 'स्पीड ब्रेकर', 'type.metal-plate': 'धातु की प्लेट', 'type.hazard': 'ख़तरा',
+    'sev.Minor': 'मामूली', 'sev.Moderate': 'मध्यम', 'sev.Severe': 'गंभीर', 'sev.Critical': 'अति गंभीर',
+    'status.verified': 'पुष्टि हुई', 'status.flagged': 'विवादित', 'status.faded': 'पुराना', 'status.provisional': 'अपुष्ट', 'status.unverified': 'अपुष्ट', 'status.resolved': 'ठीक हो गया',
+    'voice.ahead': 'आगे {type}, {m} मीटर', 'voice.aheadShort': 'आगे {type}',
+    'radar.clear': 'आगे रास्ता साफ़ है', 'radar.locating': 'आपकी लोकेशन ढूँढ रहे हैं…',
+    'map.all': 'सभी', 'map.verified': 'पुष्टि हुई', 'map.critical': 'अति गंभीर', 'map.unverified': 'अपुष्ट', 'map.speedbreakers': 'स्पीड ब्रेकर',
+    'map.nearby': 'आसपास ({n})', 'map.hideList': 'सूची छिपाएँ', 'map.report': 'रिपोर्ट',
+    'map.addHere': 'यहाँ ख़तरा जोड़ें?', 'map.cancel': 'रद्द करें', 'map.add': 'जोड़ें',
+    'map.fromYou': 'आपसे', 'map.confirmed': '{n} ने पुष्टि की', 'map.disputed': '{n} ने विरोध किया',
+    'map.stillThere': 'अभी भी है', 'map.notThere': 'नहीं है', 'map.viewPhoto': 'फ़ोटो देखें',
+    'map.offline': 'ऑफ़लाइन: पहले देखे गए नक्शे दिखाए जा रहे हैं। नई रिपोर्ट सेव होकर बाद में भेजी जाएँगी।',
+    'map.noMatch': 'इस फ़िल्टर में कोई ख़तरा नहीं।', 'map.loading': 'ख़तरे लोड हो रहे हैं…',
+    'report.title': 'ख़तरे की रिपोर्ट करें', 'report.photoHint': 'सुरक्षित जगह से ख़तरे की साफ़ फ़ोटो लें',
+    'report.openCamera': 'कैमरा खोलें', 'report.capture': 'फ़ोटो लें', 'report.retake': 'फिर से लें', 'report.choose': 'फ़ोटो चुनें',
+    'report.what': 'यह क्या है?', 'report.howBad': 'कितना ख़राब?', 'report.note': 'नोट', 'report.optional': '(वैकल्पिक)',
+    'report.notePlaceholder': 'जैसे गहरा, पानी भरा, बाईं लेन',
+    'report.locked': 'लोकेशन मिल गई', 'report.improving': 'सटीकता बढ़ रही है…', 'report.finding': 'आपकी लोकेशन ढूँढ रहे हैं…',
+    'report.standNear': 'ख़तरे के पास खड़े हों',
+    'report.send': 'रिपोर्ट भेजें', 'report.sending': 'भेज रहे हैं…', 'report.needPhoto': 'आगे बढ़ने के लिए फ़ोटो जोड़ें', 'report.needGps': 'सटीक लोकेशन का इंतज़ार',
+    'report.public': 'आपकी रिपोर्ट नक्शे पर सार्वजनिक है। आपका फ़ोन नंबर कभी नहीं दिखाया जाता।',
+    'report.sent': 'रिपोर्ट भेज दी गई', 'report.merged': 'मौजूदा रिपोर्ट में जोड़ा गया', 'report.queued': 'ऑफ़लाइन सेव हुई',
+    'report.sentBody': 'यह नक्शे पर अपुष्ट के रूप में है। 3 और लोगों की पुष्टि के बाद यह पुष्ट हो जाएगी।',
+    'report.mergedBody': 'किसी ने यहाँ पहले ही यह ख़तरा बताया है। आपकी रिपोर्ट उसमें गिनी गई।',
+    'report.queuedBody': 'आप ऑफ़लाइन हैं। रिपोर्ट फ़ोन पर सेव है और कनेक्ट होते ही अपने-आप भेज दी जाएगी।',
+    'report.viewMap': 'नक्शे पर देखें', 'report.another': 'एक और रिपोर्ट',
+    'sevhint.1': 'छोटा, आसानी से बच सकते हैं', 'sevhint.2': 'असुविधाजनक, धीरे चलें', 'sevhint.3': 'टायर को नुकसान हो सकता है', 'sevhint.4': 'ख़तरनाक, ख़ासकर बाइक के लिए',
+    'settings.title': 'सेटिंग्स', 'settings.account': 'खाता', 'settings.signIn': 'फ़ोन से साइन इन करें',
+    'settings.signInHint': 'सर्वर माँगे तो रिपोर्ट और वोट के लिए ज़रूरी',
+    'settings.signOut': 'साइन आउट', 'settings.delete': 'खाता हटाएँ',
+    'settings.deleteHint': 'आपके मूवमेंट लॉग और वोट हटाता है; आपकी रिपोर्ट गुमनाम रहती हैं',
+    'settings.alerts': 'अलर्ट', 'settings.voice': 'आवाज़ अलर्ट', 'settings.nightFlash': 'नाइट फ़्लैश',
+    'settings.nightFlashHint': 'अँधेरे में ख़तरे के पास स्क्रीन चमकाएँ',
+    'settings.quiet': 'शांत समय', 'settings.quietHint': 'रात 10 – सुबह 5: आवाज़ नहीं, सिर्फ़ कंपन और फ़्लैश',
+    'settings.detection': 'पहचान', 'settings.speed': 'ऑटो-रिपोर्ट गति', 'settings.speedHint': 'इस गति से ऊपर ही झटके अपने-आप रिपोर्ट होते हैं',
+    'settings.background': 'बैकग्राउंड पहचान', 'settings.backgroundHint': 'स्क्रीन बंद होने पर भी पहचानता रहे (सूचना दिखेगी)',
+    'settings.language': 'भाषा',
+    'settings.offline': 'ऑफ़लाइन नक्शा', 'settings.tiles': 'सेव किए गए नक्शे', 'settings.clearTiles': 'सेव नक्शा मिटाएँ',
+    'settings.about': 'जानकारी', 'settings.privacy': 'गोपनीयता नीति', 'settings.permissions': 'ऐप अनुमतियाँ',
+    'settings.intro': 'परिचय फिर दिखाएँ', 'settings.version': 'संस्करण',
+    'onb.welcome': 'RoadBump में आपका स्वागत है', 'onb.tagline': 'गड्ढों, स्पीड ब्रेकर और ढीली धातु प्लेटों के बारे में ड्राइवर ड्राइवरों को सावधान करते हैं।',
+    'onb.f1': 'ख़तरे तक पहुँचने से पहले चेतावनी पाएँ', 'onb.f1d': '200 मीटर के अंदर आवाज़, कंपन और स्क्रीन अलर्ट।',
+    'onb.f2': 'झटके अपने-आप रिपोर्ट करें', 'onb.f2d': 'गाड़ी चलाते समय फ़ोन झटका महसूस करता है और नक्शे पर दर्ज करता है।',
+    'onb.f3': 'दूसरों की रिपोर्ट की पुष्टि करें', 'onb.f3d': 'तीन पुष्टियों से ख़तरा सबके लिए पुष्ट हो जाता है।',
+    'onb.start': 'शुरू करें', 'onb.perms': 'अनुमतियाँ',
+    'onb.permsIntro': 'RoadBump हर सुविधा के लिए सिर्फ़ ज़रूरी अनुमति माँगता है। इन्हें कभी भी Android सेटिंग्स में बदल सकते हैं।',
+    'onb.location': 'लोकेशन', 'onb.locationWhy': 'आगे के ख़तरों की चेतावनी और रिपोर्ट को सही जगह दर्ज करने के लिए। ऐप खुला होने पर, और बैकग्राउंड में सिर्फ़ तब जब आप बैकग्राउंड पहचान चालू करें।',
+    'onb.camera': 'कैमरा', 'onb.cameraWhy': 'सिर्फ़ ख़तरे की रिपोर्ट करते समय फ़ोटो लेने के लिए।',
+    'onb.notif': 'सूचनाएँ', 'onb.notifWhy': 'बैकग्राउंड पहचान चलते समय एक सूचना दिखाता है।',
+    'onb.optional': '(वैकल्पिक)',
+    'onb.allow': 'अनुमति दें', 'onb.allowed': 'अनुमति है', 'onb.blocked': 'ब्लॉक है: Android सेटिंग्स खोलें',
+    'onb.continue': 'आगे बढ़ें', 'onb.continueNoLoc': 'लोकेशन के बिना आगे बढ़ें', 'onb.back': 'पीछे',
+    'onb.data': 'आपका डेटा',
+    'onb.d1': 'ख़तरे की रिपोर्ट (प्रकार, जगह, फ़ोटो) नक्शे पर सार्वजनिक हैं और मरम्मत के लिए सड़क विभाग से साझा की जा सकती हैं।',
+    'onb.d2': 'आपका फ़ोन नंबर, डिवाइस ID और मूवमेंट लॉग दूसरों को कभी नहीं दिखते।',
+    'onb.d3': 'मोशन डेटा आपके फ़ोन पर रहता है; सिर्फ़ पहचाने गए ख़तरे भेजे जाते हैं।',
+    'onb.d4': 'आप सेटिंग्स में अपना खाता और डेटा हटा सकते हैं।',
+    'onb.readPolicy': 'पूरी गोपनीयता नीति पढ़ें',
+    'onb.agree': 'मैं गोपनीयता नीति से सहमत हूँ और समझता/समझती हूँ कि मेरी रिपोर्ट सार्वजनिक हैं।',
+    'onb.finish': 'RoadBump शुरू करें'
+  },
+
+  te: {
+    'nav.hud': 'HUD', 'nav.map': 'మ్యాప్', 'nav.report': 'రిపోర్ట్', 'nav.sensor': 'సెన్సార్', 'nav.civic': 'నగరం',
+    'header.login': 'లాగిన్', 'header.me': 'నేను',
+    'type.pothole': 'గుంత', 'type.speed-breaker': 'స్పీడ్ బ్రేకర్', 'type.metal-plate': 'లోహపు ప్లేట్', 'type.hazard': 'ప్రమాదం',
+    'sev.Minor': 'చిన్నది', 'sev.Moderate': 'మధ్యస్థం', 'sev.Severe': 'తీవ్రం', 'sev.Critical': 'అతి తీవ్రం',
+    'status.verified': 'ధృవీకరించబడింది', 'status.flagged': 'వివాదాస్పదం', 'status.faded': 'పాతది', 'status.provisional': 'ధృవీకరించలేదు', 'status.unverified': 'ధృవీకరించలేదు', 'status.resolved': 'మరమ్మతు అయింది',
+    'voice.ahead': 'ముందు {type}, {m} మీటర్లు', 'voice.aheadShort': 'ముందు {type}',
+    'radar.clear': 'ముందు రోడ్డు క్లియర్‌గా ఉంది', 'radar.locating': 'మీ లొకేషన్ కనుగొంటున్నాం…',
+    'map.all': 'అన్నీ', 'map.verified': 'ధృవీకరించినవి', 'map.critical': 'అతి తీవ్రం', 'map.unverified': 'ధృవీకరించనివి', 'map.speedbreakers': 'స్పీడ్ బ్రేకర్లు',
+    'map.nearby': 'దగ్గరలో ({n})', 'map.hideList': 'జాబితా దాచు', 'map.report': 'రిపోర్ట్',
+    'map.addHere': 'ఇక్కడ ప్రమాదం జోడించాలా?', 'map.cancel': 'రద్దు', 'map.add': 'జోడించు',
+    'map.fromYou': 'మీ నుండి', 'map.confirmed': '{n} ధృవీకరించారు', 'map.disputed': '{n} తిరస్కరించారు',
+    'map.stillThere': 'ఇంకా ఉంది', 'map.notThere': 'లేదు', 'map.viewPhoto': 'ఫోటో చూడండి',
+    'map.offline': 'ఆఫ్‌లైన్: ఇంతకు ముందు చూసిన మ్యాప్‌లు చూపిస్తున్నాం. కొత్త రిపోర్ట్‌లు సేవ్ అయి తర్వాత పంపబడతాయి.',
+    'map.noMatch': 'ఈ ఫిల్టర్‌కు సరిపడే ప్రమాదాలు లేవు.', 'map.loading': 'ప్రమాదాలు లోడ్ అవుతున్నాయి…',
+    'report.title': 'ప్రమాదాన్ని రిపోర్ట్ చేయండి', 'report.photoHint': 'సురక్షిత స్థలం నుండి ప్రమాదం స్పష్టమైన ఫోటో తీయండి',
+    'report.openCamera': 'కెమెరా తెరవండి', 'report.capture': 'ఫోటో తీయి', 'report.retake': 'మళ్ళీ తీయి', 'report.choose': 'ఫోటో ఎంచుకోండి',
+    'report.what': 'ఇది ఏమిటి?', 'report.howBad': 'ఎంత ప్రమాదకరం?', 'report.note': 'గమనిక', 'report.optional': '(ఐచ్ఛికం)',
+    'report.notePlaceholder': 'ఉదా. లోతుగా, నీళ్ళతో, ఎడమ లేన్',
+    'report.locked': 'లొకేషన్ దొరికింది', 'report.improving': 'ఖచ్చితత్వం పెరుగుతోంది…', 'report.finding': 'మీ లొకేషన్ కనుగొంటున్నాం…',
+    'report.standNear': 'ప్రమాదం దగ్గర నిలబడండి',
+    'report.send': 'రిపోర్ట్ పంపండి', 'report.sending': 'పంపుతున్నాం…', 'report.needPhoto': 'కొనసాగడానికి ఫోటో జోడించండి', 'report.needGps': 'ఖచ్చితమైన లొకేషన్ కోసం వేచి ఉంది',
+    'report.public': 'మీ రిపోర్ట్ మ్యాప్‌లో అందరికీ కనిపిస్తుంది. మీ ఫోన్ నంబర్ ఎప్పుడూ చూపబడదు.',
+    'report.sent': 'రిపోర్ట్ పంపబడింది', 'report.merged': 'ఉన్న రిపోర్ట్‌కు జోడించబడింది', 'report.queued': 'ఆఫ్‌లైన్‌లో సేవ్ అయింది',
+    'report.sentBody': 'ఇది మ్యాప్‌లో ధృవీకరించనిదిగా ఉంది. మరో 3 మంది ధృవీకరిస్తే ఇది ధృవీకరించబడుతుంది.',
+    'report.mergedBody': 'ఈ ప్రమాదాన్ని ఇక్కడ ఎవరో ఇప్పటికే రిపోర్ట్ చేశారు. మీ రిపోర్ట్ దానికి లెక్కించబడింది.',
+    'report.queuedBody': 'మీరు ఆఫ్‌లైన్‌లో ఉన్నారు. రిపోర్ట్ ఫోన్‌లో సేవ్ అయింది, కనెక్ట్ అయిన వెంటనే ఆటోమేటిక్‌గా పంపబడుతుంది.',
+    'report.viewMap': 'మ్యాప్‌లో చూడండి', 'report.another': 'మరొకటి రిపోర్ట్ చేయండి',
+    'sevhint.1': 'చిన్నది, సులభంగా తప్పించుకోవచ్చు', 'sevhint.2': 'అసౌకర్యం, నెమ్మదిగా వెళ్ళండి', 'sevhint.3': 'టైర్లకు నష్టం కలగవచ్చు', 'sevhint.4': 'ప్రమాదకరం, ముఖ్యంగా బైక్‌లకు',
+    'settings.title': 'సెట్టింగ్‌లు', 'settings.account': 'ఖాతా', 'settings.signIn': 'ఫోన్‌తో సైన్ ఇన్ చేయండి',
+    'settings.signInHint': 'సర్వర్ అడిగితే రిపోర్ట్ మరియు ఓటు కోసం అవసరం',
+    'settings.signOut': 'సైన్ అవుట్', 'settings.delete': 'ఖాతా తొలగించు',
+    'settings.deleteHint': 'మీ మూవ్‌మెంట్ లాగ్‌లు మరియు ఓట్లు తొలగిస్తుంది; మీ రిపోర్ట్‌లు అనామకంగా ఉంటాయి',
+    'settings.alerts': 'అలర్ట్‌లు', 'settings.voice': 'వాయిస్ అలర్ట్‌లు', 'settings.nightFlash': 'నైట్ ఫ్లాష్',
+    'settings.nightFlashHint': 'చీకటిలో ప్రమాదం దగ్గర స్క్రీన్ మెరిపించు',
+    'settings.quiet': 'నిశ్శబ్ద సమయం', 'settings.quietHint': 'రాత్రి 10 – ఉదయం 5: శబ్దం లేదు, వైబ్రేషన్ మరియు ఫ్లాష్ మాత్రమే',
+    'settings.detection': 'గుర్తింపు', 'settings.speed': 'ఆటో-రిపోర్ట్ వేగం', 'settings.speedHint': 'ఈ వేగం కంటే ఎక్కువగా ఉన్నప్పుడే కుదుపులు ఆటోమేటిక్‌గా రిపోర్ట్ అవుతాయి',
+    'settings.background': 'బ్యాక్‌గ్రౌండ్ గుర్తింపు', 'settings.backgroundHint': 'స్క్రీన్ ఆఫ్‌లో ఉన్నా గుర్తిస్తూ ఉంటుంది (నోటిఫికేషన్ చూపిస్తుంది)',
+    'settings.language': 'భాష',
+    'settings.offline': 'ఆఫ్‌లైన్ మ్యాప్', 'settings.tiles': 'సేవ్ చేసిన మ్యాప్ భాగాలు', 'settings.clearTiles': 'సేవ్ చేసిన మ్యాప్ తొలగించు',
+    'settings.about': 'గురించి', 'settings.privacy': 'గోప్యతా విధానం', 'settings.permissions': 'యాప్ అనుమతులు',
+    'settings.intro': 'పరిచయం మళ్ళీ చూపించు', 'settings.version': 'వెర్షన్',
+    'onb.welcome': 'RoadBump కు స్వాగతం', 'onb.tagline': 'గుంతలు, స్పీడ్ బ్రేకర్లు, వదులైన లోహపు ప్లేట్ల గురించి డ్రైవర్లు డ్రైవర్లను హెచ్చరిస్తారు.',
+    'onb.f1': 'ప్రమాదాన్ని చేరుకునే ముందే హెచ్చరిక పొందండి', 'onb.f1d': '200 మీ. లోపు వాయిస్, వైబ్రేషన్ మరియు స్క్రీన్ అలర్ట్‌లు.',
+    'onb.f2': 'కుదుపులను ఆటోమేటిక్‌గా రిపోర్ట్ చేయండి', 'onb.f2d': 'మీరు నడుపుతున్నప్పుడు ఫోన్ కుదుపును గుర్తించి మ్యాప్‌లో గుర్తిస్తుంది.',
+    'onb.f3': 'ఇతరుల రిపోర్ట్‌లను ధృవీకరించండి', 'onb.f3d': 'మూడు ధృవీకరణలతో ప్రమాదం అందరికీ ధృవీకరించబడుతుంది.',
+    'onb.start': 'ప్రారంభించండి', 'onb.perms': 'అనుమతులు',
+    'onb.permsIntro': 'RoadBump ప్రతి ఫీచర్‌కు అవసరమైనవి మాత్రమే అడుగుతుంది. వీటిని ఎప్పుడైనా Android సెట్టింగ్‌లలో మార్చవచ్చు.',
+    'onb.location': 'లొకేషన్', 'onb.locationWhy': 'ముందు ఉన్న ప్రమాదాల గురించి హెచ్చరించడానికి, మీ రిపోర్ట్‌లను సరైన స్థలంలో ఉంచడానికి. యాప్ తెరిచి ఉన్నప్పుడు, మరియు మీరు బ్యాక్‌గ్రౌండ్ గుర్తింపు ఆన్ చేస్తే మాత్రమే బ్యాక్‌గ్రౌండ్‌లో.',
+    'onb.camera': 'కెమెరా', 'onb.cameraWhy': 'ప్రమాదాన్ని రిపోర్ట్ చేసేటప్పుడు ఫోటో తీయడానికి మాత్రమే.',
+    'onb.notif': 'నోటిఫికేషన్‌లు', 'onb.notifWhy': 'బ్యాక్‌గ్రౌండ్ గుర్తింపు నడుస్తున్నప్పుడు నోటిఫికేషన్ చూపిస్తుంది.',
+    'onb.optional': '(ఐచ్ఛికం)',
+    'onb.allow': 'అనుమతించు', 'onb.allowed': 'అనుమతి ఉంది', 'onb.blocked': 'బ్లాక్ అయింది: Android సెట్టింగ్‌లు తెరవండి',
+    'onb.continue': 'కొనసాగించు', 'onb.continueNoLoc': 'లొకేషన్ లేకుండా కొనసాగించు', 'onb.back': 'వెనుకకు',
+    'onb.data': 'మీ డేటా',
+    'onb.d1': 'ప్రమాద రిపోర్ట్‌లు (రకం, స్థలం, ఫోటో) మ్యాప్‌లో అందరికీ కనిపిస్తాయి, మరమ్మతు కోసం రోడ్డు శాఖలతో పంచుకోవచ్చు.',
+    'onb.d2': 'మీ ఫోన్ నంబర్, డివైస్ ID మరియు మూవ్‌మెంట్ లాగ్ ఇతరులకు ఎప్పుడూ కనిపించవు.',
+    'onb.d3': 'మోషన్ డేటా మీ ఫోన్‌లోనే ఉంటుంది; గుర్తించిన ప్రమాదాలు మాత్రమే పంపబడతాయి.',
+    'onb.d4': 'సెట్టింగ్‌లలో మీ ఖాతా మరియు డేటాను తొలగించవచ్చు.',
+    'onb.readPolicy': 'పూర్తి గోప్యతా విధానం చదవండి',
+    'onb.agree': 'నేను గోప్యతా విధానానికి అంగీకరిస్తున్నాను, నా రిపోర్ట్‌లు అందరికీ కనిపిస్తాయని అర్థం చేసుకున్నాను.',
+    'onb.finish': 'RoadBump వాడటం ప్రారంభించండి'
+  }
+};
+
+let current = 'en';
+
+export function detectLanguage() {
+  const nav = (typeof navigator !== 'undefined' && navigator.language) || 'en';
+  const base = nav.slice(0, 2).toLowerCase();
+  return STRINGS[base] ? base : 'en';
+}
+
+export function setLanguage(lang) {
+  current = STRINGS[lang] ? lang : 'en';
+  if (typeof document !== 'undefined') document.documentElement.lang = current;
+}
+
+export const getLanguage = () => current;
+export const speechLang = () => (LANGUAGES.find(l => l.id === current) || LANGUAGES[0]).speech;
+
+export function t(key, vars) {
+  let s = (STRINGS[current] && STRINGS[current][key]) || STRINGS.en[key] || key;
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
+  return s;
+}
+
+// For tests: keys defined per language
+export const _keys = (lang) => Object.keys(STRINGS[lang] || {});
