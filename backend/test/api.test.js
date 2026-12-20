@@ -221,3 +221,15 @@ test('unconfirmed reports fade after 7 days, verified ones do not', async () => 
   assert.equal(list.find(p => p.id === stale.id).status, 'faded');
   assert.equal(list.find(p => p.id === verified.id).status, 'verified');
 });
+
+test('app error reports are stored, grouped, scrubbed and admin-only to read', async () => {
+  const body = { message: 'Boom at 17.440081,78.348915 https://x.test/a?token=secret', stack: 'Error: Boom\n    at foo (app.js:1:2)', kind: 'error', screen: 'map' };
+  assert.equal((await call('POST', '/api/client-errors', { body })).status, 202);
+  assert.equal((await call('POST', '/api/client-errors', { body })).status, 202);
+  assert.equal((await call('POST', '/api/client-errors', { body: {} })).status, 400);
+  assert.equal((await call('GET', '/api/client-errors')).status, 401);
+  const list = (await call('GET', '/api/client-errors', { headers: ADMIN })).body.data;
+  const e = list.find(x => x.message.startsWith('Boom'));
+  assert.equal(e.count, 2, 'same bug is grouped');
+  assert.ok(!e.message.includes('17.440081') && !e.message.includes('token=secret'), 'coordinates and query strings are scrubbed');
+});

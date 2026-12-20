@@ -27,12 +27,12 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 14 | Proper launcher icon (adaptive) and splash | ✅ |
 | 15 | Permission rationale screens (location, camera, notifications) before system prompts | ✅ native check/request plugin, rationale cards, blocked → Android settings; Fix buttons on HUD/Report |
 | 16 | Onboarding: what the app does, consent for location/background detection | ✅ 3-step intro (what it does, permissions, data consent stored with timestamp); replay from Settings |
-| 17 | Settings screen: alerts, quiet hours, speed gate, background detection, sign out, delete account, privacy | 🔧 Settings sheet done (account, delete, alerts, speed gate, background detection, privacy, hidden developer server URL); quiet-hours toggle still fixed at 22–05 |
+| 17 | Settings screen: alerts, quiet hours, speed gate, background detection, sign out, delete account, privacy | ✅ account, delete, language, voice, night flash, quiet hours (off / 9–6 / 10–5 / 11–6), auto-report speed, background detection, crash-report opt-out, offline map, privacy, permissions |
 | 18 | Backend rate limiting + CORS allow-list + helmet headers | ✅ helmet headers, CORS allow-list (CORS_ORIGINS), per-IP/per-user limits on API, OTP, reports, votes, trips; SSE connection cap; generic 500s in production |
 | 19 | Backend input validation on all write routes | ✅ pins, votes, civic, notify, trips, query filters validated; unknown IDs no longer fall back to a random pin |
 | 20 | Server-side pagination / bounding-box query for pins | ✅ bounding-box (lat/lng/radius) + limit (max 2000); photos served from /api/pins/:id/photo instead of inline |
 | 21 | Offline map tiles / service worker | ✅ viewed tiles cached (3,000 max, 30-day refresh); 'save area' when a bulk-allowed provider is set via VITE_TILE_URL; Google tiles removed (ToS) in favour of OSM with attribution |
-| 22 | Crash/error reporting (e.g. Sentry or Firebase Crashlytics) | ⬜ 🧑 account |
+| 22 | Crash/error reporting (e.g. Sentry or Firebase Crashlytics) | ✅ self-hosted: POST /api/client-errors (grouped by fingerprint, coordinates/URLs scrubbed, no user ID), admin GET; global handlers + ErrorBoundary; opt-out in Settings. Swap for Sentry/Crashlytics later if wanted |
 | 23 | Automated tests (backend routes, classifier parity, UI smoke) + CI | ✅ 19 backend API tests + 7 classifier tests (`npm test`); GitHub Actions: backend, frontend lint/test/build, Python parity, Android debug APK |
 | 24 | Accessibility pass (labels, contrast, touch targets, font scaling) | ✅ pinch-zoom allowed, follows Android font size (≤130%), icon glyphs hidden from TalkBack, labelled map pins, 48px header targets, contrast and ≥10px text, announced messages, selected-tab state, focus ring; not yet audited with TalkBack on a device |
 | 25 | Localisation (English + Telugu/Hindi) | 🔧 English/Hindi/Telugu for nav, onboarding, settings, report, map, radar headline, voice alerts; language picker (defaults to phone language). Sensor check and City console now translated too (220 strings per language). 🧑 native-speaker review of hi/te strings before release |
@@ -46,7 +46,7 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 28 | Production backend hosting with HTTPS + MongoDB Atlas | 🧑 |
 | 29 | Real SMS provider (Twilio / MSG91) for OTP | 🧑 |
 | 30 | Real municipal API credentials (replace fake upload API) | 🧑 |
-| 31 | Train the classifier on real recorded drives | ⬜ needs data |
+| 31 | Train the classifier on real recorded drives | 🔧 Sensor check → 'Help improve detection' captures real bumps, user labels them, exports CSV for `ml/train_classifier.py --real`; 🧑 needs labelled drives |
 | 32 | Keystore backup and Play App Signing enrolment | 🧑 |
 
 ## Build commands

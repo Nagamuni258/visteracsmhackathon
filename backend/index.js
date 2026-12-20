@@ -180,6 +180,60 @@ app.get('/api/trips/:tripId', async (req, res) => {
   res.json({ success: true, data: trip });
 });
 
+// ---- App crash / error reports (self-hosted; no user identity stored) ----
+const crypto = require('crypto');
+const clip = (v, n) => (typeof v === 'string' ? v.slice(0, n) : undefined);
+// Drop query strings and long numbers (coordinates, IDs) so reports carry no personal data
+const scrub = (v, n) => clip(v, n) && clip(v, n).replace(/\?[^\s)]*/g, '').replace(/-?\d+\.\d{3,}/g, '#.#');
+
+app.post('/api/client-errors', limiter(10, 20, 'Too many error reports.'), async (req, res) => {
+  const b = req.body || {};
+  const message = scrub(b.message, 500);
+  if (!message) return res.status(400).json({ success: false, message: 'message is required' });
+  const report = {
+    message,
+    stack: scrub(b.stack, 4000) || null,
+    component: scrub(b.component, 1000) || null,
+    kind: ['error', 'unhandledrejection', 'boundary'].includes(b.kind) ? b.kind : 'error',
+    screen: clip(b.screen, 32) || null,
+    appVersion: clip(b.appVersion, 20) || null,
+    platform: clip(b.platform, 20) || null,
+    lang: clip(b.lang, 5) || null
+  };
+  // Same message + first stack frame = same bug
+  report.fingerprint = crypto.createHash('sha1').update(`${report.message}|${(report.stack || '').split('\n')[1] || ''}`).digest('hex').slice(0, 16);
+  const now = new Date().toISOString();
+  try {
+    if (errorsCollection) {
+      await errorsCollection.updateOne(
+        { fingerprint: report.fingerprint },
+        { $set: { ...report, lastSeen: now }, $setOnInsert: { firstSeen: now }, $inc: { count: 1 } },
+        { upsert: true }
+      );
+    } else {
+      const found = memoryErrors.find(e => e.fingerprint === report.fingerprint);
+      if (found) Object.assign(found, report, { lastSeen: now, count: found.count + 1 });
+      else memoryErrors = [{ ...report, firstSeen: now, lastSeen: now, count: 1 }, ...memoryErrors].slice(0, 500);
+    }
+    console.warn(`📱 App error [${report.fingerprint}] ${report.message}`);
+    res.status(202).json({ success: true });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// Admin: grouped app errors, most recent first
+app.get('/api/client-errors', otpAuth.requireAdmin, async (req, res) => {
+  try {
+    const list = errorsCollection
+      ? await errorsCollection.find({}, { projection: { _id: 0 } }).sort({ lastSeen: -1 }).limit(200).toArray()
+      : memoryErrors.slice(0, 200);
+    res.json({ success: true, data: list });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 // ---- Photo duplicate detection (64-bit dHash from the app, hex) ----
 const PHOTO_HASH_MAX_DISTANCE = 6; // bits out of 64
 function hammingHex(a, b) {
@@ -240,6 +294,8 @@ app.get('/api/events', (req, res) => {
 let mongoClient = null;
 let hazardsCollection = null;
 let tripsCollection = null;
+let errorsCollection = null;
+let memoryErrors = [];
 let memoryTrips = [];
 
 async function connectToMongo() {
@@ -252,6 +308,9 @@ async function connectToMongo() {
     const db = client.db('roadbump');
     hazardsCollection = db.collection('hazards');
     tripsCollection = db.collection('trips');
+    errorsCollection = db.collection('client_errors');
+    await errorsCollection.createIndex({ fingerprint: 1 });
+    await errorsCollection.createIndex({ lastSeen: -1 });
     await tripsCollection.createIndex({ deviceId: 1, startedAt: -1 });
     await tripsCollection.createIndex({ userId: 1, startedAt: -1 });
     // Ensure indexes for faster queries

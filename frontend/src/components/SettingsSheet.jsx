@@ -11,9 +11,9 @@ const SETTINGS_KEY = 'roadbump_settings';
 
 export function loadSettings() {
   try {
-    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, thresholdG: 0.35, lang: detectLanguage(), ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, thresholdG: 0.35, lang: detectLanguage(), quiet: '22-5', crashReports: true, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
   } catch {
-    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, thresholdG: 0.35, lang: detectLanguage() };
+    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, thresholdG: 0.35, lang: detectLanguage(), quiet: '22-5', crashReports: true };
   }
 }
 
@@ -27,6 +27,9 @@ export function applySettings(s) {
   sensorEngine.config.speedGateKmH = s.speedGateKmH;
   if (Number.isFinite(s.thresholdG)) sensorEngine.config.thresholdG = s.thresholdG;
   setLanguage(s.lang);
+  const [qs, qe] = s.quiet && s.quiet !== 'off' ? s.quiet.split('-').map(Number) : [null, null];
+  sensorEngine.config.quietStart = qs;
+  sensorEngine.config.quietEnd = qe;
 }
 
 function Row({ icon, title, subtitle, children, onClick, danger }) {
@@ -138,7 +141,16 @@ export default function SettingsSheet({
               <Row icon="flash_on" title={t('settings.nightFlash')} subtitle={t('settings.nightFlashHint')}>
                 <Toggle label="Night flash" on={settings.nightFlash} onChange={v => update({ nightFlash: v })} />
               </Row>
-              <Row icon="bedtime" title={t('settings.quiet')} subtitle={t('settings.quietHint')} />
+              <Row icon="bedtime" title={t('settings.quiet')} subtitle={t('settings.quietPick')}>
+                <select aria-label={t('settings.quiet')} value={settings.quiet || '22-5'}
+                  onChange={e => update({ quiet: e.target.value })}
+                  className="rounded-xl border-slate-200 text-sm py-1.5 pl-2 pr-7">
+                  <option value="off">{t('settings.quietOff')}</option>
+                  <option value="21-6">9 PM – 6 AM</option>
+                  <option value="22-5">10 PM – 5 AM</option>
+                  <option value="23-6">11 PM – 6 AM</option>
+                </select>
+              </Row>
             </div>
           </section>
 
@@ -172,6 +184,9 @@ export default function SettingsSheet({
             <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('settings.about')}</h3>
             <div className="bg-white rounded-2xl overflow-hidden">
               {privacyUrl && <Row icon="policy" title={t('settings.privacy')} onClick={() => window.open(privacyUrl, '_blank')} />}
+              <Row icon="bug_report" title={t('settings.crash')} subtitle={t('settings.crashHint')}>
+                <Toggle label={t('settings.crash')} on={settings.crashReports !== false} onChange={v => update({ crashReports: v })} />
+              </Row>
               {isNative() && <Row icon="app_settings_alt" title={t('settings.permissions')} subtitle="Location, camera, notifications" onClick={openAppSettings} />}
               <Row icon="school" title={t('settings.intro')} onClick={() => { resetOnboarding(); window.location.reload(); }} />
               <Row icon="info" title={t('settings.version')} subtitle={`RoadBump ${APP_VERSION}`} onClick={() => setDevTaps(n => n + 1)} />

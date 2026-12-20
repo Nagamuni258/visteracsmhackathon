@@ -3,6 +3,7 @@ import { sensorEngine } from '../services/sensorEngine';
 import { getModelInfo, loadHazardModel } from '../ml/hazardClassifier';
 import { loadSettings, saveSettings } from '../components/SettingsSheet';
 import { t } from '../i18n';
+import TrainingRecorder from '../components/TrainingRecorder';
 
 // Sensor check: shows what the phone's sensors and the detection model are
 // actually doing. Test patterns are simulated and never create reports.
@@ -152,6 +153,8 @@ export default function SensorScreen({ onToast }) {
             onClick={() => { if (!sensorEngine.speakAlert('pothole', 50)) onToast(sensorEngine.isQuietHours() ? t('sensor.voiceQuiet') : t('sensor.voiceOff')); }}>{t('sensor.voice')}</button>
         </div>
       </section>
+
+      <TrainingRecorder onToast={onToast} />
 
       <section className="bg-white rounded-3xl shadow-sm p-4 flex flex-col gap-3">
         <h2 className="text-sm font-bold text-slate-700">{t('sensor.sensitivity')}</h2>

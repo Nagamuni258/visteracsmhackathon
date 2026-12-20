@@ -9,6 +9,7 @@ import CivicScreen from './screens/CivicScreen';
 import LoginSheet from './components/LoginSheet';
 import Onboarding, { needsOnboarding } from './components/Onboarding';
 import { t } from './i18n';
+import { setErrorScreen } from './utils/errorReporter';
 import SettingsSheet, { loadSettings, saveSettings, applySettings } from './components/SettingsSheet';
 import {
   getLightLevel, startBackgroundDetection, stopBackgroundDetection,
@@ -178,6 +179,7 @@ export default function App() {
     showToast(next ? 'Night flash on: the screen flashes near hazards in the dark' : 'Night flash off');
   };
 
+  useEffect(() => { setErrorScreen(activeTab); }, [activeTab]);
   const isAdmin = authUser?.role === 'admin';
   useEffect(() => { if (activeTab === 'civic' && !isAdmin) setActiveTab('hud'); }, [activeTab, isAdmin]);
 

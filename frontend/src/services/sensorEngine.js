@@ -295,6 +295,20 @@ class SensorEngine {
 
     // Check Trigger: RMS threshold if configured (otherwise shake listener handles trigger)
     const now = Date.now();
+    // Training data: keep recent real (non-simulated) windows that crossed the detector level
+    if (!this.simulating && this.config.thresholdG > 0 && rms >= this.config.thresholdG && now - (this.lastCaptureTime || 0) > 1500) {
+      this.lastCaptureTime = now;
+      const ml = classifyWindow(this.waveformBuffer);
+      this.captures = [{
+        id: `${now}`,
+        t: now,
+        window: this.waveformBuffer.map(v => +v.toFixed(4)),
+        predicted: ml ? ml.type : null,
+        speedKmh: this.state.gpsFix ? +(this.state.speed || 0).toFixed(1) : null
+      }, ...(this.captures || [])].slice(0, 50);
+      this.emitEvent('captured', { count: this.captures.length });
+    }
+
     if (this.config.thresholdG > 0 && rms >= this.config.thresholdG && (now - this.lastTriggerTime > 1500) &&
         (this.simulating || this.passesSpeedGate('vibration'))) {
       this.runMlInference(this.waveformBuffer, Math.max(1.0, rms));
@@ -408,10 +422,13 @@ class SensorEngine {
   }
 
   // Quiet hours: 22:00-05:00 local time (or forced on via config.quietHours)
+  // quietStart/quietEnd are hours (0-23); quietStart === null turns quiet hours off
   isQuietHours(date = new Date()) {
-    if (this.config.quietHours) return true;
+    if (this.config.quietHours === true) return true;
+    const { quietStart = 22, quietEnd = 5 } = this.config;
+    if (quietStart === null || quietStart === undefined) return false;
     const h = date.getHours();
-    return h >= 22 || h < 5;
+    return quietStart > quietEnd ? (h >= quietStart || h < quietEnd) : (h >= quietStart && h < quietEnd);
   }
 
   // Distinct vibration pattern per severity: 1 Minor, 2 Moderate, 3 Severe, 4+ Critical

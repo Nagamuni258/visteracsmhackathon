@@ -1,4 +1,5 @@
 import React from 'react';
+import { reportError } from '../utils/errorReporter';
 
 /**
  * RoadBump Bulletproof Error Boundary
@@ -22,6 +23,7 @@ export default class ErrorBoundary extends React.Component {
   componentDidCatch(error, errorInfo) {
     console.error('🚨 [RoadBump ErrorBoundary caught exception]:', error, errorInfo);
     this.setState({ errorInfo });
+    reportError(error, { kind: 'boundary', component: errorInfo && errorInfo.componentStack });
   }
 
   handleRecover = () => {
