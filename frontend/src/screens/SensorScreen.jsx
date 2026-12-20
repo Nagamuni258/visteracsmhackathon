@@ -2,15 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { sensorEngine } from '../services/sensorEngine';
 import { getModelInfo, loadHazardModel } from '../ml/hazardClassifier';
 import { loadSettings, saveSettings } from '../components/SettingsSheet';
+import { t } from '../i18n';
 
 // Sensor check: shows what the phone's sensors and the detection model are
 // actually doing. Test patterns are simulated and never create reports.
 
-const CLASS_LABEL = { pothole: 'Pothole', 'speed-breaker': 'Speed breaker', 'metal-plate': 'Metal plate', 'flat-road': 'Normal road' };
+const classLabel = c => t(`type.${c}`);
 const SENSITIVITY = [
-  { g: 0.6, label: 'Low', hint: 'Only hard hits' },
-  { g: 0.35, label: 'Normal', hint: 'Recommended' },
-  { g: 0.25, label: 'High', hint: 'Catches small bumps' }
+  { g: 0.6, id: 'low' },
+  { g: 0.35, id: 'normal' },
+  { g: 0.25, id: 'high' }
 ];
 
 function StatusRow({ ok, warn, label, value }) {
@@ -75,51 +76,51 @@ export default function SensorScreen({ onToast }) {
     const next = { ...settings, thresholdG: g };
     setSettings(next);
     saveSettings(next);
-    onToast(`Sensitivity set to ${SENSITIVITY.find(s => s.g === g)?.label}`);
+    onToast(t('sensor.sensSet', { level: t(`sensor.${SENSITIVITY.find(s => s.g === g)?.id}`) }));
   };
 
   const c = state.lastClassification;
   const probs = c && c.probabilities ? Object.entries(c.probabilities).sort((a, b) => b[1] - a[1]) : null;
-  const speed = state.gpsFix ? `${(state.speed || 0).toFixed(0)} km/h` : 'no GPS fix';
+  const speed = state.gpsFix ? `${(state.speed || 0).toFixed(0)} km/h` : t('sensor.noFix');
 
   return (
     <div className="screen-top-safe screen-bottom-safe px-4 max-w-md mx-auto flex flex-col gap-4">
       <div className="pt-2">
-        <h1 className="text-xl font-extrabold text-slate-900">Sensor check</h1>
-        <p className="text-xs text-slate-500">What your phone is detecting right now</p>
+        <h1 className="text-xl font-extrabold text-slate-900">{t('sensor.title')}</h1>
+        <p className="text-xs text-slate-500">{t('sensor.subtitle')}</p>
       </div>
 
       <section className="bg-white rounded-3xl shadow-sm overflow-hidden">
-        <StatusRow ok={state.hardwareAvailable} label="Motion sensor" value={state.hardwareAvailable ? 'Receiving data' : 'Waiting for movement…'} />
-        <StatusRow ok={state.gpsFix && state.accuracy <= 20} warn={state.gpsFix && state.accuracy > 20} label="GPS"
-          value={state.gpsFix ? `±${Math.round(state.accuracy)} m • ${speed}` : 'No fix yet'} />
+        <StatusRow ok={state.hardwareAvailable} label={t('sensor.motion')} value={state.hardwareAvailable ? t('sensor.receiving') : t('sensor.waitingMove')} />
+        <StatusRow ok={state.gpsFix && state.accuracy <= 20} warn={state.gpsFix && state.accuracy > 20} label={t('sensor.gps')}
+          value={state.gpsFix ? `±${Math.round(state.accuracy)} m • ${speed}` : t('sensor.noFix')} />
         <StatusRow ok={state.gpsFix && state.speed >= settings.speedGateKmH} warn={state.gpsFix && state.speed < settings.speedGateKmH}
-          label="Auto-reporting" value={state.gpsFix && state.speed >= settings.speedGateKmH ? 'Active' : `Paused below ${settings.speedGateKmH} km/h`} />
-        <StatusRow ok={!!model} label="Detection model"
-          value={model ? (model.dataSource === 'synthetic' ? 'Trained on simulated data' : 'Trained on recorded drives') : 'Loading…'} />
+          label={t('sensor.autoReport')} value={state.gpsFix && state.speed >= settings.speedGateKmH ? t('sensor.active') : t('sensor.paused', { kmh: settings.speedGateKmH })} />
+        <StatusRow ok={!!model} label={t('sensor.model')}
+          value={model ? (model.dataSource === 'synthetic' ? t('sensor.modelSynthetic') : t('sensor.modelReal')) : t('sensor.loading')} />
       </section>
 
       <section className="bg-white rounded-3xl shadow-sm p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold text-slate-700">Live vibration</h2>
-          <span className="text-xs font-mono text-slate-500">now {state.currentRms.toFixed(2)} g • peak {state.peakRms.toFixed(2)} g</span>
+          <h2 className="text-sm font-bold text-slate-700">{t('sensor.live')}</h2>
+          <span className="text-xs font-mono text-slate-500">{t('sensor.nowPeak', { now: state.currentRms.toFixed(2), peak: state.peakRms.toFixed(2) })}</span>
         </div>
-        <canvas ref={canvasRef} className="w-full h-28 rounded-xl bg-slate-50" aria-label="Live vibration waveform" />
-        <p className="text-[11px] text-slate-500">Dashed lines: the level that starts the detector.</p>
+        <canvas ref={canvasRef} className="w-full h-28 rounded-xl bg-slate-50" aria-label={t('sensor.waveLabel')} />
+        <p className="text-[11px] text-slate-500">{t('sensor.dashed')}</p>
       </section>
 
       <section className="bg-white rounded-3xl shadow-sm p-4 flex flex-col gap-3">
-        <h2 className="text-sm font-bold text-slate-700">Last detection</h2>
+        <h2 className="text-sm font-bold text-slate-700">{t('sensor.last')}</h2>
         {c ? (
           <>
             <p className="text-base font-extrabold text-slate-900">
-              {CLASS_LABEL[c.type] || c.type}
-              <span className="text-xs font-semibold text-slate-500"> • {Math.round((c.confidence || 0) * 100)}% sure
-                {c.ignored ? ' • not reported' : ''} • {new Date(c.timestamp).toLocaleTimeString()}</span>
+              {classLabel(c.type)}
+              <span className="text-xs font-semibold text-slate-500"> • {t('sensor.sure', { p: Math.round((c.confidence || 0) * 100) })}
+                {c.ignored ? ` • ${t('sensor.notReported')}` : ''} • {new Date(c.timestamp).toLocaleTimeString()}</span>
             </p>
             {probs && probs.map(([cls, p]) => (
               <div key={cls} className="flex items-center gap-2 text-xs">
-                <span className="w-24 text-slate-600">{CLASS_LABEL[cls] || cls}</span>
+                <span className="w-24 text-slate-600">{classLabel(cls)}</span>
                 <span className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden">
                   <span className="block h-full bg-[#1A73E8]" style={{ width: `${Math.round(p * 100)}%` }} />
                 </span>
@@ -128,42 +129,42 @@ export default function SensorScreen({ onToast }) {
             ))}
           </>
         ) : (
-          <p className="text-sm text-slate-500">Nothing detected yet. Drive over a bump, or try a test pattern below.</p>
+          <p className="text-sm text-slate-500">{t('sensor.nothing')}</p>
         )}
       </section>
 
       <section className="bg-white rounded-3xl shadow-sm p-4 flex flex-col gap-3">
         <div>
-          <h2 className="text-sm font-bold text-slate-700">Test the detector</h2>
-          <p className="text-[11px] text-slate-500">Feeds a simulated signal to the model. Tests are never reported.</p>
+          <h2 className="text-sm font-bold text-slate-700">{t('sensor.test')}</h2>
+          <p className="text-[11px] text-slate-500">{t('sensor.testHint')}</p>
         </div>
         <div className="grid grid-cols-2 gap-2">
-          {['pothole', 'speed-breaker', 'metal-plate', 'flat-road'].map(t => (
-            <button key={t} type="button" onClick={() => sensorEngine.simulatePattern(t)}
-              className="h-10 rounded-xl bg-slate-100 text-sm font-bold text-slate-700 active:scale-95">{CLASS_LABEL[t]}</button>
+          {['pothole', 'speed-breaker', 'metal-plate', 'flat-road'].map(cls => (
+            <button key={cls} type="button" onClick={() => sensorEngine.simulatePattern(cls)}
+              className="h-10 rounded-xl bg-slate-100 text-sm font-bold text-slate-700 active:scale-95">{classLabel(cls)}</button>
           ))}
         </div>
-        <h2 className="text-sm font-bold text-slate-700 pt-1">Test alerts</h2>
+        <h2 className="text-sm font-bold text-slate-700 pt-1">{t('sensor.testAlerts')}</h2>
         <div className="grid grid-cols-3 gap-2">
-          <button type="button" className="h-10 rounded-xl bg-slate-100 text-xs font-bold text-slate-700" onClick={() => sensorEngine.playAlertTone('pothole', 4)}>Sound</button>
-          <button type="button" className="h-10 rounded-xl bg-slate-100 text-xs font-bold text-slate-700" onClick={() => sensorEngine.vibrateForSeverity(4)}>Vibration</button>
+          <button type="button" className="h-10 rounded-xl bg-slate-100 text-xs font-bold text-slate-700" onClick={() => sensorEngine.playAlertTone('pothole', 4)}>{t('sensor.sound')}</button>
+          <button type="button" className="h-10 rounded-xl bg-slate-100 text-xs font-bold text-slate-700" onClick={() => sensorEngine.vibrateForSeverity(4)}>{t('sensor.vibration')}</button>
           <button type="button" className="h-10 rounded-xl bg-slate-100 text-xs font-bold text-slate-700"
-            onClick={() => { if (!sensorEngine.speakAlert('pothole', 50)) onToast(sensorEngine.isQuietHours() ? 'Voice is muted during quiet hours' : 'Voice alerts are off in Settings'); }}>Voice</button>
+            onClick={() => { if (!sensorEngine.speakAlert('pothole', 50)) onToast(sensorEngine.isQuietHours() ? t('sensor.voiceQuiet') : t('sensor.voiceOff')); }}>{t('sensor.voice')}</button>
         </div>
       </section>
 
       <section className="bg-white rounded-3xl shadow-sm p-4 flex flex-col gap-3">
-        <h2 className="text-sm font-bold text-slate-700">Sensitivity</h2>
-        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Detection sensitivity">
+        <h2 className="text-sm font-bold text-slate-700">{t('sensor.sensitivity')}</h2>
+        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t('sensor.sensitivity')}>
           {SENSITIVITY.map(s => (
             <button key={s.g} type="button" role="radio" aria-checked={settings.thresholdG === s.g} onClick={() => setSensitivity(s.g)}
               className={`rounded-2xl border px-2 py-2 text-center ${settings.thresholdG === s.g ? 'border-[#1A73E8] bg-blue-50' : 'border-slate-200'}`}>
-              <span className={`block text-sm font-bold ${settings.thresholdG === s.g ? 'text-[#1A73E8]' : 'text-slate-700'}`}>{s.label}</span>
-              <span className="block text-[10px] text-slate-500">{s.hint}</span>
+              <span className={`block text-sm font-bold ${settings.thresholdG === s.g ? 'text-[#1A73E8]' : 'text-slate-700'}`}>{t(`sensor.${s.id}`)}</span>
+              <span className="block text-[10px] text-slate-500">{t(`sensor.${s.id}Hint`)}</span>
             </button>
           ))}
         </div>
-        <p className="text-[11px] text-slate-500">Auto-report speed and background detection are in Settings.</p>
+        <p className="text-[11px] text-slate-500">{t('sensor.moreInSettings')}</p>
       </section>
     </div>
   );
