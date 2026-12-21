@@ -42,6 +42,10 @@ async function signIn(phone) {
   return { user: v.body.user, auth: { Authorization: `Bearer ${v.body.token}` } };
 }
 
+// One sign-in shared by tests that just need some user (codes are limited to 10 per hour per network)
+let shared;
+const sharedUser = () => (shared ??= signIn('+919000000071'));
+
 before(async () => {
   await new Promise(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
   base = `http://127.0.0.1:${server.address().port}`;
@@ -253,7 +257,7 @@ test('nobody else can delete a report', async () => {
   for (const body of [undefined, {}, { deleteKey: '' }, { deleteKey: b.deleteKey }, { deleteKey: { $ne: null } }, { deleteKey: 'f'.repeat(48) }]) {
     assert.equal((await call('DELETE', `/api/pins/${a.data.id}`, { body })).status, 403);
   }
-  const { auth } = await signIn('+919000000071');
+  const { auth } = await sharedUser();
   assert.equal((await call('DELETE', `/api/pins/${a.data.id}`, { headers: auth, body: {} })).status, 403);
   assert.ok((await call('GET', '/api/pins')).body.data.some(p => p.id === a.data.id));
 });
@@ -302,9 +306,38 @@ test('a report resent after a lost answer is not counted twice', async () => {
 });
 
 test('malformed client keys are replaced by a server key', async () => {
-  const { auth } = await signIn('+919000000073'); // own rate-limit bucket: guests share 30 reports per 10 min
+  const { auth } = await sharedUser(); // own rate-limit bucket: guests share 30 reports per 10 min
   for (const bad of ['short', { $ne: null }, 'Z'.repeat(48)]) {
     const r = await createRaw({ deleteKey: bad }, auth);
     assert.match(r.deleteKey, /^[0-9a-f]{48}$/);
   }
+});
+
+test('the public live feed never reveals the reporting device ID', async () => {
+  const { auth } = await sharedUser();
+  const ctl = new AbortController();
+  const stream = await fetch(base + '/api/events', { signal: ctl.signal });
+  const reader = stream.body.getReader();
+  let text = '';
+  const until = async s => { while (!text.includes(s)) text += Buffer.from((await reader.read()).value).toString(); };
+  await until('connected');
+  await createRaw({ deviceId: 'dev-secret-device-id' }, auth);
+  await until('hazard_detected');
+  await until('"source":{"salt"');
+  ctl.abort();
+  assert.ok(!text.includes('dev-secret-device-id'));
+  const { salt, hash } = JSON.parse(text.split('event: hazard_detected\ndata: ')[1].split('\n')[0]).source;
+  assert.equal(require('node:crypto').createHash('sha256').update(salt + 'dev-secret-device-id').digest('hex'), hash);
+});
+
+test('a device ID does not open trips of a signed-in user, and shared IDs open nothing', async () => {
+  const { auth } = await sharedUser();
+  const deviceId = 'dev-0123456789abcdef';
+  await call('POST', '/api/trips', { headers: auth, body: { id: 'mine', deviceId } });
+  await call('POST', '/api/trips', { body: { id: 'guest', deviceId } });
+  await call('POST', '/api/trips', { body: { id: 'nobody' } });
+  const guest = (await call('GET', `/api/trips?deviceId=${deviceId}`)).body.data.map(t => t.tripId);
+  assert.deepEqual(guest, ['guest']);
+  assert.equal((await call('GET', `/api/trips/mine?deviceId=${deviceId}`)).status, 404);
+  for (const q of ['', '?deviceId=unknown', '?deviceId=dev-anonymous']) assert.deepEqual((await call('GET', '/api/trips' + q)).body.data, []);
 });

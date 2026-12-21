@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { api, getDeviceId } from './api';
 import { sensorEngine } from './services/sensorEngine';
+import { isOwnEvent } from './utils/ownEvent';
 import HudScreen from './screens/HudScreen';
 import MapScreen from './screens/MapScreen';
 import ReportScreen from './screens/ReportScreen';
@@ -99,8 +100,8 @@ export default function App() {
     sensorEngine.init();
 
     // ⚡ Real-Time Multi-Device Peer Listener (Phone 1 detects -> Phone 2 alerts & maps)
-    const unsubscribeEvents = api.subscribeToEvents((event) => {
-      if (event.type === 'hazard_detected' && event.pin && event.sourceDevice !== getDeviceId()) {
+    const unsubscribeEvents = api.subscribeToEvents(async (event) => {
+      if (event.type === 'hazard_detected' && event.pin && !(await isOwnEvent(event.source, getDeviceId()))) {
         const pin = event.pin;
         const impact = event.impact || {};
 
@@ -154,7 +155,9 @@ export default function App() {
     };
     window.addEventListener('roadbump:detectionIgnored', onIgnored);
 
-    const onQueueFlushed = (e) => showToast(`📶 Back online — synced ${e.detail.sent} offline report(s)`);
+    const onQueueFlushed = (e) => showToast(e.detail.sent
+      ? `📶 Sent ${e.detail.sent} saved report(s)`
+      : `⚠️ ${e.detail.rejected} saved report(s) were not accepted, for example because the photo was already used`);
     const onOffline = () => showToast('📴 Offline — new reports will be saved and synced later');
     window.addEventListener('roadbump:queueFlushed', onQueueFlushed);
     window.addEventListener('offline', onOffline);

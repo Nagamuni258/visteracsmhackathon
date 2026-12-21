@@ -1,5 +1,6 @@
 // Dynamically resolve API URL so USB tethering / local network IP works seamlessly on Android
 import { dHashFromDataUrl } from './utils/photoHash';
+import { newReportKey, queueSize, enqueue, judge, flushQueue } from './utils/offlineQueue';
 import { rememberReports, forgetReport, reportKey } from './utils/myReports';
 
 export const DEFAULT_LAN_IP = '172.16.2.161';
@@ -72,7 +73,7 @@ export const getDeviceId = () => {
   try {
     let id = localStorage.getItem('roadbump_device_id');
     if (!id) {
-      id = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      id = `dev-${crypto.randomUUID ? crypto.randomUUID() : newReportKey()}`; // unguessable: it gives access to this phone's trips
       localStorage.setItem('roadbump_device_id', id);
     }
     return id;
@@ -81,18 +82,7 @@ export const getDeviceId = () => {
   }
 };
 
-// ---- Offline report queue (localStorage) ----
-const QUEUE_KEY = 'roadbump_offline_queue';
-const readQueue = () => {
-  try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch { return []; }
-};
-const writeQueue = (q) => {
-  try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); } catch { /* storage full */ }
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('roadbump:queueChanged', { detail: { size: q.length } }));
-  }
-};
-
+// ---- Sending reports ----
 const postPin = async (pinData) => {
   // Fingerprint the photo so the server can reject re-used images
   if (!pinData.photoHash && typeof pinData.photoUrl === 'string' && pinData.photoUrl.startsWith('data:image')) {
@@ -101,35 +91,21 @@ const postPin = async (pinData) => {
   const res = await fetch(`${getApiBase()}/pins`, {
     method: 'POST',
     headers: jsonHeaders(),
-    body: JSON.stringify(pinData)
+    body: JSON.stringify(pinData),
+    // A sleeping server can take up to a minute; without a limit a dead connection blocks the queue
+    signal: AbortSignal.timeout ? AbortSignal.timeout(90000) : undefined
   });
-  const out = await res.json();
+  const out = await res.json().catch(() => null); // proxies answer errors in HTML
   if (out && out.success && out.deleteKey && out.data) rememberReports({ [out.data.id]: out.deleteKey });
-  return out;
+  return { status: res.status, out };
 };
 
-let flushing = false;
 export const flushOfflineQueue = async () => {
-  if (flushing) return 0;
-  const queue = readQueue();
-  if (!queue.length) return 0;
-  flushing = true;
-  let sent = 0;
-  const remaining = [];
-  for (const item of queue) {
-    try {
-      await postPin(item);
-      sent += 1;
-    } catch {
-      remaining.push(item);
-    }
+  const r = await flushQueue(postPin);
+  if ((r.sent || r.rejected) && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('roadbump:queueFlushed', { detail: r }));
   }
-  writeQueue(remaining);
-  flushing = false;
-  if (sent && typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('roadbump:queueFlushed', { detail: { sent } }));
-  }
-  return sent;
+  return r.sent;
 };
 
 if (typeof window !== 'undefined') {
@@ -172,7 +148,7 @@ export const api = {
     return await res.json();
   },
   signOut: () => setAuth(null),
-  getOfflineQueueSize: () => readQueue().length,
+  getOfflineQueueSize: () => queueSize(),
   flushOfflineQueue,
   
   setCustomHost: (host) => {
@@ -218,20 +194,26 @@ export const api = {
     }
   },
 
-  // Sends the report; if the network is down it is queued and retried automatically
+  // Sends the report; if the network or the server is down it is queued and retried automatically
   createPin: async (pinData) => {
-    const payload = { deviceId: getDeviceId(), clientCreatedAt: new Date().toISOString(), ...pinData };
+    const payload = { deviceId: getDeviceId(), clientCreatedAt: new Date().toISOString(), deleteKey: newReportKey(), ...pinData };
     try {
-      return await postPin(payload);
-    } catch {
-      writeQueue([...readQueue(), payload]);
-      return {
-        success: true,
-        queued: true,
-        message: 'Offline: report saved and will sync when connection returns',
-        data: { ...payload, id: `local-${Date.now()}`, status: 'queued', confirmations: 1, rejections: 0 }
-      };
+      const { status, out } = await postPin(payload);
+      const verdict = judge(status, out);
+      if (verdict === 'sent' || verdict === 'rejected' || status === 401) {
+        return out || { success: false, message: `Report was not accepted (${status})` };
+      }
+    } catch { /* no connection: queue it below */ }
+    if (!enqueue(payload)) {
+      return { success: false, message: 'No connection, and there is no space left on the phone to save this report. Try again when you are online.' };
     }
+    const { deleteKey: _key, ...pin } = payload;
+    return {
+      success: true,
+      queued: true,
+      message: 'Report saved on the phone; it will be sent automatically',
+      data: { ...pin, id: `local-${Date.now()}`, status: 'queued', confirmations: 1, rejections: 0 }
+    };
   },
 
   approvePin: async (id) => {

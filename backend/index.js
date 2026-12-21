@@ -147,17 +147,25 @@ app.post('/api/trips', limiter(10, 30, 'Too many uploads. Try again later.', tru
     } else {
       memoryTrips = [trip, ...memoryTrips.filter(t => !(t.tripId === trip.tripId && t.deviceId === trip.deviceId))].slice(0, 500);
     }
-    broadcastEvent('trip_recorded', { tripId: trip.tripId, distanceM: trip.distanceM, durationS: trip.durationS });
     res.status(201).json({ success: true, data: { tripId: trip.tripId, pointCount: trip.pointCount } });
   } catch (error) {
     sendError(res, error);
   }
 });
 
+// Guests see only trips recorded while signed out on their own device. Shared fallback
+// IDs ('unknown', 'dev-anonymous') belong to nobody, so they never match.
+function tripOwnerFilter(req) {
+  if (req.user) return { userId: req.user.sub };
+  const id = typeof req.query.deviceId === 'string' ? req.query.deviceId : '';
+  return id.length >= 12 && id !== 'dev-anonymous' ? { deviceId: id, userId: null } : null;
+}
+
 // GET /api/trips?deviceId=... -> summaries (no points); signed-in users get their own trips
 app.get('/api/trips', async (req, res) => {
   try {
-    const filter = req.user ? { userId: req.user.sub } : { deviceId: String(req.query.deviceId || '') };
+    const filter = tripOwnerFilter(req);
+    if (!filter) return res.json({ success: true, data: [] });
     let list;
     if (tripsCollection) {
       list = await tripsCollection.find(filter, { projection: { points: 0, _id: 0 } }).sort({ startedAt: -1 }).limit(50).toArray();
@@ -172,7 +180,9 @@ app.get('/api/trips', async (req, res) => {
 
 // GET /api/trips/:tripId?deviceId=... -> full trip with GPS points
 app.get('/api/trips/:tripId', async (req, res) => {
-  const filter = { tripId: req.params.tripId, ...(req.user ? { userId: req.user.sub } : { deviceId: String(req.query.deviceId || '') }) };
+  const owner = tripOwnerFilter(req);
+  if (!owner) return res.status(404).json({ success: false, message: 'Trip not found' });
+  const filter = { tripId: req.params.tripId, ...owner };
   const trip = tripsCollection
     ? await tripsCollection.findOne(filter, { projection: { _id: 0 } })
     : memoryTrips.find(t => Object.entries(filter).every(([k, v]) => t[k] === v));
@@ -260,6 +270,15 @@ function broadcastEvent(eventType, payload) {
       sseClients.delete(client);
     }
   }
+}
+
+// Lets a phone recognise its own report in the public feed without revealing its device ID
+// (which gives access to its movement log). The salt is new each time, so two reports
+// from the same phone cannot be linked by anyone else.
+function maskDevice(deviceId) {
+  if (typeof deviceId !== 'string' || !deviceId) return null;
+  const salt = crypto.randomBytes(16).toString('hex');
+  return { salt, hash: crypto.createHash('sha256').update(salt + deviceId).digest('hex') };
 }
 
 // GET /api/events - Real-time SSE stream for multi-device sync
@@ -862,7 +881,7 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
     broadcastEvent('hazard_detected', {
       pin: savedPin,
       impact: impactData,
-      sourceDevice: req.body.deviceId || 'phone_1_sensor'
+      source: maskDevice(req.body.deviceId)
     });
 
     // Auto-sync to Google Sheets in background

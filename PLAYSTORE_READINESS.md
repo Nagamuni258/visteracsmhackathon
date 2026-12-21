@@ -13,7 +13,7 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 5 | Release signing config + Android App Bundle (`bundleRelease`) | Play only accepts signed AABs | ✅ |
 | 6 | R8 minify + resource shrinking, keep rules for Capacitor plugins | Size + standard release hygiene | ✅ |
 | 7 | In-app account deletion + `DELETE /api/auth/me` | Play policy: apps with accounts must offer deletion | ✅ |
-| 8 | Privacy policy screen + hosted policy URL | Required for location/camera/phone data | 🔧 page served at `/privacy`; 🧑 host it at a public URL and fill in contact email |
+| 8 | Privacy policy screen + hosted policy URL | Required for location/camera/phone data | 🔧 live at https://roadbump-api.onrender.com/privacy; 🧑 replace the placeholder contact email |
 | 9 | Protect admin endpoints (approve, notify, export, sheets, AI, stats, network-info) | Anyone could approve pins or export data | ✅ |
 | 10 | Civic (admin) screen only for admin accounts | Citizens should not see the municipal console | ✅ tab and screen hidden unless signed in as an `ADMIN_PHONES` number |
 | 11 | Remove fake data: Report screen (forced "verified", 6 confirmations, Ward #104, stock photo), Civic seed data, HUD/Sensor demo values, "Synced to Phone 2 & Google Sheets" toasts | App must not show invented data | ✅ all screens use real data; Civic rebuilt as an admin console (approve, dispatched/repaired/rejected, honest AI triage, CSV); Sensor rebuilt as a live sensor check |
@@ -43,11 +43,14 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 |---|------|--------|
 | 26 | Google Play developer account, app listing, screenshots, feature graphic | 🧑 |
 | 27 | Data safety form (location, phone number, photos, device ID) | 🧑 (draft in `docs/data-safety.md`) |
-| 28 | Production backend hosting with HTTPS + MongoDB Atlas | 🔧 Render Blueprint (`render.yaml`) + step-by-step `DEPLOY.md`; server refuses to start in production without MongoDB, a 32+ char AUTH_SECRET or a real SMS provider. 🧑 create Render + Atlas accounts |
+| 28 | Production backend hosting with HTTPS + MongoDB Atlas | ✅ live on Render + Atlas; 🧑 the free plan sleeps when idle (first request up to a minute) |
 | 29 | Real SMS provider (Twilio / MSG91) for OTP | 🧑 |
 | 30 | Real municipal API credentials (replace fake upload API) | 🧑 |
 | 31 | Train the classifier on real recorded drives | 🔧 Sensor check → 'Help improve detection' captures real bumps, user labels them, exports CSV for `ml/train_classifier.py --real`; 🧑 needs labelled drives |
-| 32 | Keystore backup and Play App Signing enrolment | 🧑 |
+| 32 | Upload key + signed AAB from CI | ✅ `app-release-signed` artifact on every push; 🧑 back up the key, enrol in Play App Signing |
+| 33 | Users can delete their own reports (guests too, background reports included) | ✅ |
+| 34 | Reports made offline are kept until accepted, never counted twice | ✅ app and background service; 🧑 confirm on a real drive |
+| 35 | Device IDs and movement logs are not reachable by other users | ✅ live feed uses a salted hash; Android cloud backup off |
 
 ## Build commands
 
