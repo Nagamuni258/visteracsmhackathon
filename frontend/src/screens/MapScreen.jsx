@@ -81,7 +81,7 @@ function createUserGpsIcon() {
     html: `
       <div style="position:relative;display:flex;align-items:center;justify-content:center;transform:translate(-50%,-50%);">
         <span style="position:absolute;width:44px;height:44px;border-radius:50%;background:rgba(66,133,244,0.25);animation:ping 1.8s cubic-bezier(0,0,0.2,1) infinite;"></span>
-        <div style="width:22px;height:22px;border-radius:50%;background:#ffffff;box-shadow:0 2px 6px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;border:2.5px solid #1A73E8;">
+        <div style="flex-shrink:0;width:22px;height:22px;border-radius:50%;background:#ffffff;box-shadow:0 2px 6px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;border:2.5px solid #1A73E8;">
           <div style="width:11px;height:11px;border-radius:50%;background:#1A73E8;"></div>
         </div>
       </div>

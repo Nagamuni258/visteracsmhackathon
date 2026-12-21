@@ -80,11 +80,22 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
       });
       streamRef.current = stream;
       setCameraOn(true);
-      setTimeout(() => { if (videoRef.current) { videoRef.current.srcObject = stream; videoRef.current.play().catch(() => {}); } }, 0);
     } catch (e) {
       setCameraError(e.name === 'NotAllowedError' ? 'Camera permission is off. Allow it in Android settings, or choose a photo instead.' : 'Camera unavailable. Choose a photo instead.');
     }
   };
+
+  // Attach the stream only once React has rendered the <video>
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!cameraOn || !v || !streamRef.current) return;
+    v.srcObject = streamRef.current;
+    v.play().catch(e => {
+      if (e.name === 'AbortError') return; // camera closed while starting
+      stopCamera();
+      setCameraError('Camera unavailable. Choose a photo instead.');
+    });
+  }, [cameraOn]);
 
   useEffect(() => () => stopCamera(), []);
 
@@ -178,7 +189,7 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
           {photo ? (
             <img src={photo} alt="Your hazard photo" className="w-full h-full object-cover" />
           ) : cameraOn ? (
-            <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
+            <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
           ) : (
             <div className="flex flex-col items-center gap-2 text-slate-300 px-6 text-center">
               <span aria-hidden="true" className="material-symbols-outlined text-[48px]">photo_camera</span>
