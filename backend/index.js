@@ -155,11 +155,33 @@ app.post('/api/trips', limiter(10, 30, 'Too many uploads. Try again later.', tru
 
 // Guests see only trips recorded while signed out on their own device. Shared fallback
 // IDs ('unknown', 'dev-anonymous') belong to nobody, so they never match.
-function tripOwnerFilter(req) {
-  if (req.user) return { userId: req.user.sub };
-  const id = typeof req.query.deviceId === 'string' ? req.query.deviceId : '';
-  return id.length >= 12 && id !== 'dev-anonymous' ? { deviceId: id, userId: null } : null;
+function guestTripFilter(deviceId) {
+  const ok = typeof deviceId === 'string' && deviceId.length >= 12 && deviceId !== 'dev-anonymous';
+  return ok ? { deviceId, userId: null } : null;
 }
+function tripOwnerFilter(req) {
+  return req.user ? { userId: req.user.sub } : guestTripFilter(req.query.deviceId);
+}
+
+// DELETE /api/trips - Delete all movement logs of this person: the signed-in user's
+// and those recorded on this device while signed out.
+app.delete('/api/trips', limiter(10, 20, 'Too many deletions in a short time. Try again later.', true), async (req, res) => {
+  try {
+    const mine = [req.user && { userId: req.user.sub }, guestTripFilter(req.body && req.body.deviceId)].filter(Boolean);
+    if (!mine.length) return res.status(400).json({ success: false, message: 'deviceId is required' });
+    let deleted;
+    if (tripsCollection) {
+      deleted = (await tripsCollection.deleteMany({ $or: mine })).deletedCount;
+    } else {
+      const before = memoryTrips.length;
+      memoryTrips = memoryTrips.filter(t => !mine.some(f => Object.entries(f).every(([k, v]) => t[k] === v)));
+      deleted = before - memoryTrips.length;
+    }
+    res.json({ success: true, deleted });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
 
 // GET /api/trips?deviceId=... -> summaries (no points); signed-in users get their own trips
 app.get('/api/trips', async (req, res) => {

@@ -12,12 +12,10 @@ Source of truth for what the app actually does: `backend/public/privacy.html`, `
 | Device or other IDs | Yes (random ID made by the app) | No | Required | App functionality, fraud prevention | Not the Android advertising ID |
 
 - Encrypted in transit: **Yes** (release builds use HTTPS only).
-- Users can request deletion: **Yes**. Map → Delete my report (guests included), Settings → Delete account, or email.
+- Users can request deletion: **Yes**. Map → Delete my report and Settings → Delete movement logs (guests included), Settings → Delete account, or email.
 - Account deletion URL: https://roadbump-api.onrender.com/privacy (section "Deleting your data").
 - Ads: **No**. Data sold: **No**.
 - Map images come from OpenStreetMap, whose servers see the phone's IP address and the map area viewed.
-
-**Open point:** guests cannot delete their uploaded movement logs in the app, only by email.
 
 Permissions to justify:
 - `ACCESS_FINE_LOCATION`: hazard positions, proximity alerts.

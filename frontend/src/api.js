@@ -143,6 +143,11 @@ export const api = {
     const res = await fetch(`${getApiBase()}/trips`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify(trip) });
     return await res.json();
   },
+  // All movement logs on the server: the signed-in user's and this phone's guest ones
+  deleteTrips: async () => {
+    const res = await fetch(`${getApiBase()}/trips`, { method: 'DELETE', headers: jsonHeaders(), body: JSON.stringify({ deviceId: getDeviceId() }) });
+    return await res.json();
+  },
   getTrips: async () => {
     const res = await fetch(`${getApiBase()}/trips?deviceId=${encodeURIComponent(getDeviceId())}`, { headers: jsonHeaders() });
     return await res.json();

@@ -11,6 +11,7 @@ import { distanceMeters, bearingDegrees } from './sensorEngine';
 
 const ACTIVE_KEY = 'roadbump_trip_active';
 const TRIPS_KEY = 'roadbump_trips';
+const POINTS_PREFIX = 'roadbump_trip_points_';
 const MAX_SAVED_TRIPS = 20;
 const MAX_ACCURACY_M = 50;      // ignore fixes worse than this
 const MIN_STEP_M = 3;           // jitter filter when standing still
@@ -48,6 +49,8 @@ class TripRecorder {
     this.listeners = new Set();
     this.wakeLock = null;
     this.timer = null;
+    this.uploads = new Set(); // requests on their way to the server
+    this.generation = 0;      // changes when logs are deleted
     this.onDetection = () => {
       if (!this.trip) return;
       this.trip.detections += 1;
@@ -117,13 +120,44 @@ class TripRecorder {
     await this.start();
   }
 
+  send(trip) {
+    const p = api.saveTrip(trip);
+    this.uploads.add(p);
+    const done = () => this.uploads.delete(p);
+    p.then(done, done);
+    return p;
+  }
+
+  // Delete every movement log, on the phone and on the server. Waits for uploads that
+  // are already on their way, so none of them can arrive after the deletion.
+  async deleteAll() {
+    const wasRecording = !!this.trip;
+    this.generation += 1;
+    this.detach();
+    this.trip = null;
+    try {
+      Object.keys(localStorage)
+        .filter(k => k === ACTIVE_KEY || k === TRIPS_KEY || k.startsWith(POINTS_PREFIX))
+        .forEach(k => localStorage.removeItem(k));
+    } catch { /* storage unavailable */ }
+    this.notify();
+    try {
+      await Promise.allSettled([...this.uploads]);
+      const res = await api.deleteTrips();
+      if (!res.success) throw new Error(res.message || 'Could not delete the movement logs');
+      return res.deleted;
+    } finally {
+      if (wasRecording) this.ensureRunning(); // a new, empty log
+    }
+  }
+
   // Push the in-progress session to the server (upserted by trip id)
   async syncLive() {
     const t = this.trip;
     if (!t || t.points.length < 2) return;
     const snap = this.snapshot();
     try {
-      await api.saveTrip({
+      await this.send({
         id: t.id, startedAt: t.startedAt, endedAt: null,
         durationS: snap.durationS, distanceM: snap.distanceM, avgSpeedKmh: snap.avgSpeedKmh,
         maxSpeedKmh: t.maxSpeedKmh, hazardsPassed: t.hazardsPassed, detections: t.detections,
@@ -277,7 +311,7 @@ class TripRecorder {
 
     const trips = [summary, ...this.savedTrips()].slice(0, MAX_SAVED_TRIPS);
     write(TRIPS_KEY, trips);
-    write(`roadbump_trip_points_${t.id}`, t.points);
+    write(POINTS_PREFIX + t.id, t.points);
     this.notify();
     await this.upload(summary, t.points);
     return summary;
@@ -286,18 +320,20 @@ class TripRecorder {
   async upload(summary, points) {
     try {
       const step = Math.max(1, Math.ceil(points.length / MAX_UPLOAD_POINTS));
-      const res = await api.saveTrip({ ...summary, points: points.filter((_, i) => i % step === 0) });
+      const res = await this.send({ ...summary, points: points.filter((_, i) => i % step === 0) });
       if (res && res.success) {
         write(TRIPS_KEY, this.savedTrips().map(tr => (tr.id === summary.id ? { ...tr, uploaded: true } : tr)));
-        localStorage.removeItem(`roadbump_trip_points_${summary.id}`);
+        localStorage.removeItem(POINTS_PREFIX + summary.id);
         this.notify();
       }
     } catch { /* offline: retried by retryUploads() */ }
   }
 
   async retryUploads() {
+    const generation = this.generation;
     for (const tr of this.savedTrips().filter(x => !x.uploaded)) {
-      await this.upload(tr, read(`roadbump_trip_points_${tr.id}`, []));
+      if (generation !== this.generation) return; // deleted meanwhile
+      await this.upload(tr, read(POINTS_PREFIX + tr.id, []));
     }
   }
 }

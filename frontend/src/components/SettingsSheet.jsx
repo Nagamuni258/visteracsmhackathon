@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import { sensorEngine } from '../services/sensorEngine';
+import { tripRecorder } from '../services/tripRecorder';
 import { isNative, openAppSettings } from '../utils/nativeBridge';
 import { resetOnboarding } from './Onboarding';
 import { getCacheStats, clearTileCache } from '../utils/tileCache';
@@ -62,6 +63,7 @@ export default function SettingsSheet({
   settings, onSettingsChange, bgDetection, onToggleBackground
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmLogs, setConfirmLogs] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [devTaps, setDevTaps] = useState(0);
   const [host, setHost] = useState(api.getBaseUrl());
@@ -75,13 +77,26 @@ export default function SettingsSheet({
     try { return new URL('/privacy', api.getBaseUrl()).toString(); } catch { return null; }
   })();
 
+  const deleteLogs = async () => {
+    setDeleting(true);
+    try {
+      await tripRecorder.deleteAll();
+      onToast(t('logs.deleted'));
+    } catch {
+      onToast(t('logs.failed'));
+    } finally {
+      setDeleting(false);
+      setConfirmLogs(false);
+    }
+  };
+
   const deleteAccount = async () => {
     setDeleting(true);
     try {
+      await tripRecorder.deleteAll(); // also logs made before signing in, and the one being recorded
       const res = await api.deleteAccount();
       if (!res.success) throw new Error(res.message || 'Could not delete account');
       api.signOut();
-      try { localStorage.removeItem('roadbump_trips'); localStorage.removeItem('roadbump_trip_active'); } catch { /* ignore */ }
       onSignedOut();
       onToast('Your account and personal data were deleted');
       onClose();
@@ -116,6 +131,7 @@ export default function SettingsSheet({
               ) : (
                 <Row icon="login" title={t('settings.signIn')} subtitle={t('settings.signInHint')} onClick={onSignIn} />
               )}
+              <Row icon="route" title={t('logs.delete')} subtitle={t('logs.deleteHint')} danger onClick={() => setConfirmLogs(true)} />
             </div>
           </section>
 
@@ -210,6 +226,19 @@ export default function SettingsSheet({
           )}
         </div>
       </div>
+
+      {confirmLogs && (
+        <div className="fixed inset-0 z-[310] bg-black/50 flex items-center justify-center p-6" onClick={e => { e.stopPropagation(); setConfirmLogs(false); }}>
+          <div className="bg-white rounded-3xl p-6 max-w-sm w-full flex flex-col gap-3" role="alertdialog" aria-labelledby="logs-title" onClick={e => e.stopPropagation()}>
+            <h3 id="logs-title" className="text-lg font-extrabold text-slate-900">{t('logs.confirm')}</h3>
+            <p className="text-sm text-slate-600">{t('logs.confirmBody')}</p>
+            <div className="flex gap-2 pt-2">
+              <button type="button" className="flex-1 h-11 rounded-xl bg-slate-100 font-bold text-slate-700" onClick={() => setConfirmLogs(false)}>{t('map.cancel')}</button>
+              <button type="button" disabled={deleting} className="flex-1 h-11 rounded-xl bg-red-600 font-bold text-white disabled:opacity-60" onClick={deleteLogs}>{t('mine.yes')}</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirmDelete && (
         <div className="fixed inset-0 z-[310] bg-black/50 flex items-center justify-center p-6" onClick={e => { e.stopPropagation(); setConfirmDelete(false); }}>

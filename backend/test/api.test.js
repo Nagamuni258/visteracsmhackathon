@@ -341,3 +341,28 @@ test('a device ID does not open trips of a signed-in user, and shared IDs open n
   assert.equal((await call('GET', `/api/trips/mine?deviceId=${deviceId}`)).status, 404);
   for (const q of ['', '?deviceId=unknown', '?deviceId=dev-anonymous']) assert.deepEqual((await call('GET', '/api/trips' + q)).body.data, []);
 });
+
+test('guests can delete their own movement logs and nobody else\'s', async () => {
+  const { auth } = await sharedUser();
+  const mine = 'dev-guest-aaaaaaaa', other = 'dev-guest-bbbbbbbb';
+  const ids = async (deviceId, headers) => (await call('GET', `/api/trips?deviceId=${deviceId}`, { headers })).body.data.map(t => t.tripId);
+  await call('POST', '/api/trips', { body: { id: 'g1', deviceId: mine } });
+  await call('POST', '/api/trips', { body: { id: 'g2', deviceId: mine } });
+  await call('POST', '/api/trips', { body: { id: 'o1', deviceId: other } });
+  await call('POST', '/api/trips', { headers: auth, body: { id: 'u1', deviceId: mine } });
+
+  for (const body of [undefined, {}, { deviceId: 'unknown' }, { deviceId: 'dev-anonymous' }, { deviceId: { $ne: null } }]) {
+    assert.equal((await call('DELETE', '/api/trips', { body })).status, 400);
+  }
+  assert.equal((await call('DELETE', '/api/trips', { body: { deviceId: mine } })).body.deleted, 2);
+  assert.deepEqual(await ids(mine), []);
+  assert.deepEqual(await ids(other), ['o1']);
+  assert.ok((await ids(mine, auth)).includes('u1'), 'a guest must not delete a signed-in user\'s logs');
+
+  // Signed in: both the account's logs and this phone's earlier guest logs
+  await call('POST', '/api/trips', { body: { id: 'g3', deviceId: mine } });
+  await call('DELETE', '/api/trips', { headers: auth, body: { deviceId: mine } });
+  assert.deepEqual(await ids(mine), []);
+  assert.deepEqual(await ids(mine, auth), []);
+  assert.deepEqual(await ids(other), ['o1']);
+});
