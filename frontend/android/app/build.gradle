@@ -22,8 +22,8 @@ android {
         applicationId "com.roadbump.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        // versionCode must increase on every Play upload
-        versionCode 2
+        // Must increase on every Play upload; CI passes its run number
+        versionCode((System.getenv('VERSION_CODE') ?: '2') as int)
         versionName "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

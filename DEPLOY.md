@@ -55,3 +55,15 @@ Then build the release AAB (see `PLAYSTORE_READINESS.md` → Build commands). Re
 | Sign in with your phone | SMS code arrives; Settings shows "municipal admin" for an `ADMIN_PHONES` number |
 | `GET /api/export/csv` without auth | 401 |
 | Push to `main` | Render redeploys automatically (CI runs separately on GitHub) |
+
+## Android signing key (once)
+
+Run these yourself in PowerShell; `keytool` and `gh` ask for the password, so it is never in a file or in shell history. Use one long password (letters and digits) for all prompts.
+
+```powershell
+& "$HOME\.jdks\jbr-21.0.11\bin\keytool.exe" -genkeypair -v -storetype PKCS12 -keystore "$HOME\roadbump-upload.jks" -alias roadbump -keyalg RSA -keysize 4096 -validity 10000
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\roadbump-upload.jks")) | gh secret set ANDROID_KEYSTORE_BASE64 --repo Nagamuni258/visteracsmhackathon
+gh secret set ANDROID_KEYSTORE_PASSWORD --repo Nagamuni258/visteracsmhackathon
+```
+
+Back up `roadbump-upload.jks` and its password somewhere safe. After that, every push to `main` produces an `app-release-signed` artifact (APK for phones, AAB for Play).
