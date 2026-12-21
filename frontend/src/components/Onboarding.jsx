@@ -149,10 +149,13 @@ export default function Onboarding({ onDone }) {
   const last = step === steps.length - 1;
 
   return (
-    <div className="fixed inset-0 z-[400] bg-[#EEF2F7] overflow-y-auto" role="dialog" aria-modal="true" aria-label="Welcome to RoadBump">
-      <div className="min-h-full max-w-md mx-auto px-6 flex flex-col" style={{ paddingTop: 'calc(var(--sat) + 24px)', paddingBottom: 'calc(var(--sab) + 16px)' }}>
-        <div className="flex-1 flex flex-col gap-4 text-center justify-center py-4">{s.body}</div>
-        <div className="flex flex-col gap-3 pt-4">
+    <div className="fixed inset-0 z-[400] bg-[#EEF2F7]" role="dialog" aria-modal="true" aria-label="Welcome to RoadBump">
+      {/* Only the middle scrolls, so text never slides under the notch and the buttons stay visible */}
+      <div className="h-full max-w-md mx-auto flex flex-col" style={{ paddingTop: 'var(--sat)', paddingBottom: 'calc(var(--sab) + 16px)' }}>
+        <div key={step} className="flex-1 min-h-0 overflow-y-auto px-6">
+          <div className="min-h-full flex flex-col gap-4 text-center justify-center py-6">{s.body}</div>
+        </div>
+        <div className="flex flex-col gap-3 pt-4 px-6">
           <Dots step={step} total={steps.length} />
           <button type="button" disabled={s.disabled} onClick={() => (last ? finish() : setStep(step + 1))}
             className="h-14 rounded-2xl bg-[#F97316] text-white font-extrabold text-base disabled:bg-slate-300 disabled:text-slate-500">

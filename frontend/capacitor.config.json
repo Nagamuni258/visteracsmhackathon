@@ -3,6 +3,11 @@
   "appName": "RoadBump",
   "webDir": "dist",
   "bundledWebRuntime": false,
+  "plugins": {
+    "SystemBars": {
+      "style": "LIGHT"
+    }
+  },
   "server": {
     "cleartext": true,
     "androidScheme": "http"
