@@ -10,6 +10,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Public API address baked into the web bundle and APK (not a secret)
+env:
+  VITE_API_BASE: https://roadbump-api.onrender.com/api
+
 jobs:
   backend:
     name: Backend tests
