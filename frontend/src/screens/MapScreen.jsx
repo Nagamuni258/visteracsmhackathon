@@ -498,7 +498,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
                 <span aria-hidden="true" className="material-symbols-outlined text-[22px]">{TYPE_ICON[sel.type] || 'warning'}</span>
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <h3 className="text-base font-extrabold text-slate-900 truncate">{typeLabel(sel.type)}</h3>
                   <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${STATUS_STYLE[sel.status] || 'bg-amber-50 text-amber-700 border-amber-200'}`}>
                     {t(`status.${sel.status || 'unverified'}`)}

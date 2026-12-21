@@ -4,18 +4,23 @@ Source of truth for what the app actually does: `backend/public/privacy.html`, `
 
 | Data type (Play category) | Collected | Shared | Optional? | Purpose | Notes |
 |---|---|---|---|---|---|
-| Location → Precise location | Yes | Yes (hazard pins are public; may be sent to municipal road departments) | Required for core features | App functionality | Reports and movement log |
-| Personal info → Phone number | Yes | No | Optional (sign-in) | Account management, fraud prevention | Stored only as a one-way ID on records |
-| Photos and videos → Photos | Yes | Yes (photo on a public hazard report) | Optional | App functionality | Only photos the user takes in Report |
-| App activity → Other user-generated content | Yes (hazard reports, votes) | Yes (public map) | Optional | App functionality | |
-| Device or other IDs | Yes (random app-generated device ID) | No | Required | Fraud prevention (one vote per device) | Not the Android advertising ID |
+| Location → Precise location | Yes | Yes (hazard pins are public; may be sent to municipal road departments) | Required | App functionality | Reports, and a movement log uploaded while the HUD is open, also for guests |
+| Personal info → Phone number | Yes | No | Optional (sign-in) | Account management, fraud prevention | Records keep only a one-way ID |
+| Photos and videos → Photos | Yes | Yes (public hazard report) | Optional | App functionality | Only photos the user takes or chooses in Report |
+| App activity → Other user-generated content | Yes (reports, notes, votes) | Yes (public map) | Optional | App functionality | |
+| App info and performance → Crash logs | Yes | No | Optional (Settings → Send crash reports) | Analytics | Own server; coordinates removed, no user ID |
+| Device or other IDs | Yes (random ID made by the app) | No | Required | App functionality, fraud prevention | Not the Android advertising ID |
 
-- Data encrypted in transit: **Yes** once the production API is HTTPS (release builds block plain HTTP except to the device itself).
-- Users can request deletion: **Yes**: in-app Map → Delete my report (`DELETE /api/pins/:id`, guests included), Settings → Delete account (`DELETE /api/auth/me`), plus email.
+- Encrypted in transit: **Yes** (release builds use HTTPS only).
+- Users can request deletion: **Yes**. Map → Delete my report (guests included), Settings → Delete account, or email.
+- Account deletion URL: https://roadbump-api.onrender.com/privacy (section "Deleting your data").
 - Ads: **No**. Data sold: **No**.
+- Map images come from OpenStreetMap, whose servers see the phone's IP address and the map area viewed.
 
-Permissions to justify in the listing:
+**Open point:** guests cannot delete their uploaded movement logs in the app, only by email.
+
+Permissions to justify:
 - `ACCESS_FINE_LOCATION`: hazard positions, proximity alerts.
-- `FOREGROUND_SERVICE_LOCATION`: optional background detection, user-started, persistent notification. Play requires a declaration video for foreground-service location; record the toggle in Settings and the notification.
+- `FOREGROUND_SERVICE_LOCATION`: optional background detection, started by the user, with a persistent notification. Play asks for a video: record turning it on in Settings and the notification.
 - `CAMERA`: hazard photos.
 - `POST_NOTIFICATIONS`: background detection notification.

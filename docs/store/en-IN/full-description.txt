@@ -1,0 +1,34 @@
+RoadBump warns you about potholes, speed breakers and loose metal plates that other people have reported, before you reach them.
+
+WARNINGS WHILE YOU DRIVE
+• Voice, sound and vibration alerts within 200 metres of a reported hazard
+• Only hazards ahead of you, not the ones you have already passed
+• Quiet hours, when alerts use vibration and flash only
+
+A MAP MADE BY ITS USERS
+• See reported hazards near you, with how serious they are
+• Tap "Still there" or "Not there" to keep the map correct
+• Confirmed hazards are marked verified; unconfirmed ones fade after 7 days
+
+REPORT IN A FEW TAPS
+• Take a photo, choose the type and how bad it is, and send
+• No internet? The report is saved on your phone and sent later
+• Sent one by mistake? Delete your own report from the map
+
+AUTOMATIC DETECTION (EXPERIMENTAL)
+• Your phone's motion sensor can notice bumps above 10 km/h and report them
+• Optional background detection works with the screen off and always shows a notification
+• This feature is new. It can miss bumps or report ones that are not hazards
+
+YOUR PRIVACY
+• Use it as a guest, without giving your phone number
+• Reports are public, so do not report from a place you want to keep private
+• No ads, and we do not sell your data
+
+English, Hindi and Telugu.
+
+RoadBump depends on reports from its users, so there may be few hazards in your area at first. It does not know about every hazard: always watch the road. Do not use the phone while driving; set it up before you start or ask a passenger.
+
+RoadBump is an independent app. It is not run by, or connected to, any government or municipal body.
+
+Maps © OpenStreetMap contributors.

@@ -41,7 +41,7 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 
 | # | Item | Status |
 |---|------|--------|
-| 26 | Google Play developer account, app listing, screenshots, feature graphic | 🧑 |
+| 26 | Google Play developer account, app listing, screenshots, feature graphic | 🔧 listing texts (en/hi/te), icon, feature graphic and screenshots in `docs/store`; 🧑 developer account |
 | 27 | Data safety form (location, phone number, photos, device ID) | 🧑 (draft in `docs/data-safety.md`) |
 | 28 | Production backend hosting with HTTPS + MongoDB Atlas | ✅ live on Render + Atlas; 🧑 the free plan sleeps when idle (first request up to a minute) |
 | 29 | Real SMS provider (Twilio / MSG91) for OTP | 🧑 |
