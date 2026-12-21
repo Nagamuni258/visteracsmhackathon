@@ -286,3 +286,25 @@ test('a hazard others confirmed stays, without the reporter\'s photo and note', 
   assert.equal((await call('GET', `/api/pins/${data.id}/photo`)).status, 404);
   assert.equal((await call('DELETE', `/api/pins/${data.id}`, { body: { deleteKey } })).status, 403);
 });
+
+test('a report resent after a lost answer is not counted twice', async () => {
+  const deleteKey = 'ab'.repeat(24);
+  const body = { type: 'pothole', severity: 'Minor', ...spot(), deleteKey };
+  const first = await call('POST', '/api/pins', { body });
+  const again = await call('POST', '/api/pins', { body });
+  assert.equal(first.status, 201);
+  assert.equal(first.body.deleteKey, deleteKey);
+  assert.equal(again.status, 200);
+  assert.equal(again.body.repeated, true);
+  assert.equal(again.body.data.id, first.body.data.id);
+  assert.equal(again.body.data.reportCount, 1);
+  assert.equal((await call('DELETE', `/api/pins/${first.body.data.id}`, { body: { deleteKey } })).body.deleted, true);
+});
+
+test('malformed client keys are replaced by a server key', async () => {
+  const { auth } = await signIn('+919000000073'); // own rate-limit bucket: guests share 30 reports per 10 min
+  for (const bad of ['short', { $ne: null }, 'Z'.repeat(48)]) {
+    const r = await createRaw({ deleteKey: bad }, auth);
+    assert.match(r.deleteKey, /^[0-9a-f]{48}$/);
+  }
+});

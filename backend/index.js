@@ -317,6 +317,7 @@ async function connectToMongo() {
     await hazardsCollection.createIndex({ latitude: 1, longitude: 1 });
     await hazardsCollection.createIndex({ status: 1 });
     await hazardsCollection.createIndex({ createdAt: -1 });
+    await hazardsCollection.createIndex({ deleteKeyHash: 1 });
     // Start cron job for auto-expiring unverified pins after 7 days
     startExpirationCron();
   } catch (err) {
@@ -649,11 +650,12 @@ app.get('/api/pins/:id/photo', async (req, res) => {
 
 // Guests have no account, so each new report gets a random key that only the
 // reporting phone receives. The server stores just its hash.
+const DELETE_KEY_RE = /^[0-9a-f]{48}$/;
 const hashDeleteKey = key => crypto.createHash('sha256').update(key).digest('hex');
 function ownsPin(pin, req) {
   if (req.user && pin.reporterId === req.user.sub && pin.reporterVerified) return true;
   const key = req.body && req.body.deleteKey;
-  if (typeof key !== 'string' || !/^[0-9a-f]{48}$/.test(key) || !pin.deleteKeyHash) return false;
+  if (typeof key !== 'string' || !DELETE_KEY_RE.test(key) || !pin.deleteKeyHash) return false;
   return crypto.timingSafeEqual(Buffer.from(hashDeleteKey(key)), Buffer.from(pin.deleteKeyHash));
 }
 
@@ -734,6 +736,17 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
     const photoHash = typeof req.body.photoHash === 'string' && /^[0-9a-f]{16}$/.test(req.body.photoHash) ? req.body.photoHash : null;
     const heading = Number.isFinite(parseFloat(req.body.heading)) ? ((parseFloat(req.body.heading) % 360) + 360) % 360 : null;
 
+    // Offline queues resend when an answer got lost. The phone makes the key for those
+    // reports, so the same key means the same report: return it instead of counting it twice.
+    const clientKey = typeof req.body.deleteKey === 'string' && DELETE_KEY_RE.test(req.body.deleteKey) ? req.body.deleteKey : null;
+    if (clientKey) {
+      const deleteKeyHash = hashDeleteKey(clientKey);
+      const sent = hazardsCollection
+        ? toPinDoc(await hazardsCollection.findOne({ deleteKeyHash }))
+        : pins.find(p => p.deleteKeyHash === deleteKeyHash);
+      if (sent) return res.status(200).json({ success: true, repeated: true, message: 'Already received', data: publicPin(sent), deleteKey: clientKey });
+    }
+
     // Reject a photo that was already used for another report (spam / re-upload)
     if (photoHash) {
       const all = hazardsCollection
@@ -771,7 +784,7 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
 
     const resolvedAddress = String(address || '').slice(0, 200) || `${latFloat.toFixed(5)}, ${lngFloat.toFixed(5)}`;
 
-    const deleteKey = crypto.randomBytes(24).toString('hex');
+    const deleteKey = clientKey || crypto.randomBytes(24).toString('hex');
     const newPin = {
       type,
       severity,

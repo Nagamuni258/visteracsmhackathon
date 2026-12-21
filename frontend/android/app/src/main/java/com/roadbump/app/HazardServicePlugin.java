@@ -53,6 +53,13 @@ public class HazardServicePlugin extends Plugin {
         ContextCompat.registerReceiver(getContext(), receiver, f, ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 
+    // Opening the app also sends reports left over from an offline drive
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        ReportSender.flush(getContext());
+    }
+
     @Override
     protected void handleOnDestroy() {
         try { getContext().unregisterReceiver(receiver); } catch (Exception ignored) { }

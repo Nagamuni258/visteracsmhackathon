@@ -18,6 +18,8 @@ import android.hardware.SensorManager;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -29,14 +31,6 @@ import androidx.core.content.ContextCompat;
 
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * Background hazard detection: 100 Hz accelerometer + GPS in a foreground
@@ -44,7 +38,7 @@ import java.util.concurrent.Executors;
  * background (the web sensorEngine stops when the WebView is paused).
  *
  * Pipeline mirrors sensorEngine.js: high-pass vertical axis -> 50-sample
- * window -> RMS gate -> HazardModel (same JSON weights) -> POST /api/pins.
+ * window -> RMS gate -> HazardModel (same JSON weights) -> ReportSender.
  * Only runs detection above MIN_SPEED_KMH so walking / handling the phone
  * doesn't create reports.
  */
@@ -67,7 +61,9 @@ public class HazardDetectionService extends Service implements SensorEventListen
     private SensorManager sensorManager;
     private LocationManager locationManager;
     private HazardModel model;
-    private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private static final long RETRY_EVERY_MS = 2 * 60 * 1000;
+    private long lastRetry = 0;
+    private ConnectivityManager.NetworkCallback networkCallback;
 
     private final double[] window = new double[50];
     private int filled = 0;
@@ -112,8 +108,28 @@ public class HazardDetectionService extends Service implements SensorEventListen
                 Log.w(TAG, "GPS updates unavailable", e);
             }
         }
+        watchNetwork();
         running = true;
         return START_STICKY;
+    }
+
+    // Send waiting reports as soon as the phone is back online (also fires once at start)
+    private void watchNetwork() {
+        if (networkCallback != null) return;
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        if (cm == null) return;
+        ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                ReportSender.flush(HazardDetectionService.this);
+            }
+        };
+        try {
+            cm.registerDefaultNetworkCallback(cb);
+            networkCallback = cb;
+        } catch (Exception e) {
+            Log.w(TAG, "Cannot watch the network; reports are retried on a timer", e);
+        }
     }
 
     @Override
@@ -121,7 +137,10 @@ public class HazardDetectionService extends Service implements SensorEventListen
         running = false;
         if (sensorManager != null) sensorManager.unregisterListener(this);
         if (locationManager != null) locationManager.removeUpdates(this);
-        net.shutdown();
+        if (networkCallback != null) {
+            try { getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback); } catch (Exception ignored) { }
+            networkCallback = null;
+        }
         super.onDestroy();
     }
 
@@ -194,50 +213,9 @@ public class HazardDetectionService extends Service implements SensorEventListen
             body.put("description", "Detected by background sensor service (" + model.dataSource + " model)");
             SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
             body.put("deviceId", prefs.getString("deviceId", "android-service"));
-            postPin(prefs.getString("apiBase", ""), prefs.getString("token", ""), body);
+            ReportSender.submit(this, body);
         } catch (Exception ex) {
             Log.w(TAG, "Could not build report", ex);
-        }
-    }
-
-    private void postPin(String apiBase, String token, JSONObject body) {
-        if (apiBase.isEmpty()) return;
-        net.execute(() -> {
-            HttpURLConnection c = null;
-            try {
-                c = (HttpURLConnection) new URL(apiBase + "/pins").openConnection();
-                c.setRequestMethod("POST");
-                c.setConnectTimeout(15_000);
-                c.setReadTimeout(75_000); // the server can take up to a minute to wake
-                c.setDoOutput(true);
-                c.setRequestProperty("Content-Type", "application/json");
-                if (!token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
-                try (OutputStream os = c.getOutputStream()) {
-                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
-                }
-                int status = c.getResponseCode();
-                Log.i(TAG, "Reported hazard, HTTP " + status);
-                if (status == HttpURLConnection.HTTP_CREATED) {
-                    String[] k = ReportKeys.parse(readBody(c));
-                    if (k != null) {
-                        ReportKeys.save(this, k[0], k[1]);
-                        sendBroadcast(new Intent(ACTION_REPORT_SAVED).setPackage(getPackageName()));
-                    }
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "Report failed (offline?)", e);
-            } finally {
-                if (c != null) c.disconnect();
-            }
-        });
-    }
-
-    private static String readBody(HttpURLConnection c) throws java.io.IOException {
-        try (InputStream in = c.getInputStream()) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            for (int n; (n = in.read(buf)) > 0 && out.size() < 65_536; ) out.write(buf, 0, n);
-            return new String(out.toByteArray(), StandardCharsets.UTF_8);
         }
     }
 
@@ -254,6 +232,12 @@ public class HazardDetectionService extends Service implements SensorEventListen
             headingAnchor = loc;
         }
         lastLocation = loc;
+        // Connected but the last try failed (server down, weak signal): try again now and then
+        long now = System.currentTimeMillis();
+        if (now - lastRetry > RETRY_EVERY_MS) {
+            lastRetry = now;
+            ReportSender.flush(this);
+        }
     }
 
     @Override public void onStatusChanged(String p, int s, Bundle b) { }
