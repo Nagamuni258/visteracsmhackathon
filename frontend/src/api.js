@@ -92,6 +92,27 @@ const writeQueue = (q) => {
   }
 };
 
+// ---- Delete keys for reports sent from this phone ({ pinId: key }) ----
+const MY_REPORTS_KEY = 'roadbump_my_reports';
+const MAX_MY_REPORTS = 500;
+const readMyReports = () => {
+  try { return JSON.parse(localStorage.getItem(MY_REPORTS_KEY) || '{}') || {}; } catch { return {}; }
+};
+const writeMyReports = (map) => {
+  try { localStorage.setItem(MY_REPORTS_KEY, JSON.stringify(map)); } catch { /* storage full */ }
+};
+const rememberMyReport = (id, key) => {
+  if (!id || !key) return;
+  const entries = Object.entries(readMyReports()).filter(([k]) => k !== String(id));
+  writeMyReports(Object.fromEntries([...entries, [String(id), key]].slice(-MAX_MY_REPORTS)));
+};
+const forgetMyReport = (id) => {
+  const map = readMyReports();
+  delete map[String(id)];
+  writeMyReports(map);
+};
+export const isMyReport = (id) => !!id && Object.hasOwn(readMyReports(), String(id));
+
 const postPin = async (pinData) => {
   // Fingerprint the photo so the server can reject re-used images
   if (!pinData.photoHash && typeof pinData.photoUrl === 'string' && pinData.photoUrl.startsWith('data:image')) {
@@ -102,7 +123,9 @@ const postPin = async (pinData) => {
     headers: jsonHeaders(),
     body: JSON.stringify(pinData)
   });
-  return await res.json();
+  const out = await res.json();
+  if (out && out.success && out.deleteKey && out.data) rememberMyReport(out.data.id, out.deleteKey);
+  return out;
 };
 
 let flushing = false;
@@ -239,6 +262,19 @@ export const api = {
     return await res.json();
   },
 
+  // Withdraw a report sent from this phone. deleted=false means others reported it
+  // too, so the hazard stays without this person's photo and note.
+  deleteMyReport: async (id) => {
+    const res = await fetch(`${getApiBase()}/pins/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: jsonHeaders(),
+      body: JSON.stringify({ deleteKey: readMyReports()[String(id)] })
+    });
+    const out = await res.json();
+    if (out.success || out.code === 'not_found') forgetMyReport(id);
+    return out;
+  },
+
   submitFeedback: async (id, vote) => {
     const res = await fetch(`${getApiBase()}/pins/${id}/feedback`, {
       method: 'POST',
@@ -360,6 +396,14 @@ export const api = {
           try {
             const data = JSON.parse(e.data);
             if (onEvent) onEvent({ type: 'hazard_status_changed', ...data });
+          } catch (_) {}
+        });
+
+        eventSource.addEventListener('hazard_deleted', (e) => {
+          if (isClosed) return;
+          try {
+            const data = JSON.parse(e.data);
+            if (onEvent) onEvent({ type: 'hazard_deleted', ...data });
           } catch (_) {}
         });
 

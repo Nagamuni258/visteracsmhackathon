@@ -6,7 +6,7 @@ const PDFDocument = require('pdfkit');
 const { MongoClient, ObjectId } = require('mongodb');
 const cron = require('node-cron');
 const { uploadPDFToGovernment } = require('./services/governmentUploadService');
-const { uploadReportToGoogleSheets, loadLocalSheetsRecords, getGoogleAppsScriptTemplate } = require('./services/googleSheetsService');
+const { uploadReportToGoogleSheets, removeLocalSheetsRecord, loadLocalSheetsRecords, getGoogleAppsScriptTemplate } = require('./services/googleSheetsService');
 require('dotenv').config();
 const otpAuth = require('./services/otpAuthService');
 const helmet = require('helmet');
@@ -571,7 +571,7 @@ function toPinDoc(doc) {
 // photos are served separately from /api/pins/:id/photo so lists stay small.
 function publicPin(pin, { includePhoto = false } = {}) {
   if (!pin) return null;
-  const { voters, reporterId, approvedBy, civicUpdatedBy, photoHash, ...rest } = pin;
+  const { voters, reporterId, approvedBy, civicUpdatedBy, photoHash, deleteKeyHash, ...rest } = pin;
   const hasPhoto = typeof rest.photoUrl === 'string' && rest.photoUrl.length > 0;
   if (!includePhoto) delete rest.photoUrl;
   return { ...rest, hasPhoto };
@@ -642,6 +642,59 @@ app.get('/api/pins/:id/photo', async (req, res) => {
     res.set('Content-Type', m[1]);
     res.set('Cache-Control', 'public, max-age=86400');
     res.send(Buffer.from(m[2], 'base64'));
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// Guests have no account, so each new report gets a random key that only the
+// reporting phone receives. The server stores just its hash.
+const hashDeleteKey = key => crypto.createHash('sha256').update(key).digest('hex');
+function ownsPin(pin, req) {
+  if (req.user && pin.reporterId === req.user.sub && pin.reporterVerified) return true;
+  const key = req.body && req.body.deleteKey;
+  if (typeof key !== 'string' || !/^[0-9a-f]{48}$/.test(key) || !pin.deleteKeyHash) return false;
+  return crypto.timingSafeEqual(Buffer.from(hashDeleteKey(key)), Buffer.from(pin.deleteKeyHash));
+}
+
+// DELETE /api/pins/:id - The reporter withdraws their own report.
+// If other people also reported or confirmed the hazard it stays on the map, but
+// the reporter's photo, note and identity are removed.
+app.delete('/api/pins/:id', limiter(10, 60, 'Too many deletions in a short time. Try again later.', true), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const pin = await findHazardDoc(id);
+    if (!pin) return res.status(404).json({ success: false, code: 'not_found', message: 'This report no longer exists' });
+    if (!ownsPin(pin, req)) return res.status(403).json({ success: false, code: 'not_owner', message: 'Only the person who sent this report can delete it' });
+
+    const pinId = String(pin._id || pin.id);
+    const now = new Date().toISOString();
+    const wipe = { photoUrl: null, photoHash: null, description: '', reporterId: 'deleted-user', reporterVerified: false, deleteKeyHash: null, updatedAt: now };
+    let deleted = false;
+    let kept = null;
+    if (hazardsCollection) {
+      // The condition is part of the delete, so a vote arriving right now is not lost
+      const r = await hazardsCollection.deleteOne({
+        _id: pin._id,
+        status: { $in: [...UNVERIFIED_STATES, 'faded', 'flagged'] },
+        confirmations: { $lte: 1 },
+        reportCount: { $lte: 1 }
+      });
+      deleted = r.deletedCount === 1;
+      if (!deleted) {
+        await hazardsCollection.updateOne({ _id: pin._id }, { $set: wipe });
+        kept = toPinDoc(await hazardsCollection.findOne({ _id: pin._id }));
+      }
+    } else {
+      deleted = [...UNVERIFIED_STATES, 'faded', 'flagged'].includes(pin.status) && pin.confirmations <= 1 && pin.reportCount <= 1;
+      if (deleted) pins = pins.filter(p => p !== pin);
+      else kept = Object.assign(pin, wipe);
+    }
+    removeLocalSheetsRecord(pinId);
+
+    if (deleted) broadcastEvent('hazard_deleted', { id: pinId });
+    else if (kept) broadcastEvent('hazard_status_changed', { pin: kept });
+    res.json({ success: true, deleted, data: kept ? publicPin(kept) : null });
   } catch (error) {
     sendError(res, error);
   }
@@ -718,6 +771,7 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
 
     const resolvedAddress = String(address || '').slice(0, 200) || `${latFloat.toFixed(5)}, ${lngFloat.toFixed(5)}`;
 
+    const deleteKey = crypto.randomBytes(24).toString('hex');
     const newPin = {
       type,
       severity,
@@ -735,6 +789,7 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
       reporterId: req.user ? req.user.sub : reporterId,
       reporterVerified: !!req.user,
       photoHash,
+      deleteKeyHash: hashDeleteKey(deleteKey),
       heading,
       status: req.user && req.user.role === 'admin' && req.body.status ? String(req.body.status) : 'provisional',
       confirmations: 1,
@@ -806,7 +861,7 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
       }).catch(err => console.warn('Background Sheets sync note:', err.message));
     }
 
-    res.status(201).json({ success: true, message: 'Hazard registered', data: publicPin(savedPin), impact: impactData });
+    res.status(201).json({ success: true, message: 'Hazard registered', data: publicPin(savedPin), deleteKey, impact: impactData });
   } catch (error) {
     sendError(res, error);
   }

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import L from 'leaflet';
-import { api, HYD_DEFAULT_COORDS } from '../api';
+import { api, HYD_DEFAULT_COORDS, isMyReport } from '../api';
 import { t } from '../i18n';
 import { createTileLayer, TILE_PROVIDERS, DEFAULT_PROVIDER, downloadArea, countAreaTiles } from '../utils/tileCache';
 
@@ -134,6 +134,8 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
   const [selectedHazard, setSelectedHazard] = useState(null);
   const [listOpen, setListOpen] = useState(false);
   const [clickedCoords, setClickedCoords] = useState(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const insets = useChromeInsets();
 
@@ -219,7 +221,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
     }
 
     const unsubscribe = api.subscribeToEvents(event => {
-      if (['hazard_detected', 'hazard_approved', 'hazard_status_changed'].includes(event.type)) fetchPins();
+      if (['hazard_detected', 'hazard_approved', 'hazard_status_changed', 'hazard_deleted'].includes(event.type)) fetchPins();
     });
 
     return () => {
@@ -350,6 +352,29 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
     }
   };
 
+  const deleteMine = async () => {
+    const id = pinKey(selectedHazard);
+    setDeleting(true);
+    try {
+      const res = await api.deleteMyReport(id);
+      if (!res.success && res.code !== 'not_found') return onToast(`⚠️ ${res.message || t('mine.failed')}`);
+      if (res.success && !res.deleted) {
+        setSelectedHazard(res.data);
+        onToast(t('mine.kept'));
+      } else {
+        setSelectedHazard(null);
+        setLivePins(prev => prev.filter(p => pinKey(p) !== id));
+        onToast(t('mine.deleted'));
+      }
+      fetchPins();
+    } catch {
+      onToast(t('mine.failed'));
+    } finally {
+      setDeleting(false);
+      setConfirmDeleteId(null);
+    }
+  };
+
   const dropPin = async (lat, lng) => {
     try {
       const res = await api.createPin({
@@ -370,6 +395,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
 
   const sel = selectedHazard;
   const selDist = sel ? distanceTo(sel) : null;
+  const selMine = !!sel && isMyReport(pinKey(sel));
   const ctrlBtn = 'w-10 h-10 rounded-xl bg-white shadow-md border border-slate-200 flex items-center justify-center text-slate-700 active:scale-95';
 
   return (
@@ -502,6 +528,24 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
               )}
             </div>
 
+            {/* Your own report: delete it instead of voting on it */}
+            {selMine ? (confirmDeleteId === pinKey(sel) ? (
+              <div className="flex flex-col gap-2" role="alertdialog" aria-label={t('mine.confirm')}>
+                <p className="text-sm font-bold text-slate-800">{t('mine.confirm')}</p>
+                <p className="text-xs text-slate-600">{t('mine.confirmBody')}</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" onClick={() => setConfirmDeleteId(null)} disabled={deleting}
+                    className="h-11 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold">{t('map.cancel')}</button>
+                  <button type="button" onClick={deleteMine} disabled={deleting}
+                    className="h-11 rounded-xl bg-red-600 text-white text-sm font-bold disabled:opacity-60">{t('mine.yes')}</button>
+                </div>
+              </div>
+            ) : (
+              <button type="button" onClick={() => setConfirmDeleteId(pinKey(sel))}
+                className="h-11 rounded-xl bg-red-50 text-red-700 border border-red-200 text-sm font-bold flex items-center justify-center gap-1.5">
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">delete</span> {t('mine.delete')}
+              </button>
+            )) : (
             <div className="grid grid-cols-2 gap-2">
               <button type="button" onClick={() => handleVote('up')} disabled={votedIds.has(pinKey(sel))}
                 className="h-10 rounded-xl bg-[#1A73E8] text-white text-sm font-bold flex items-center justify-center gap-1.5 disabled:opacity-50">
@@ -512,6 +556,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
                 <span aria-hidden="true" className="material-symbols-outlined text-[18px]">thumb_down</span> {t('map.notThere')}
               </button>
             </div>
+            )}
           </div>
         )}
 

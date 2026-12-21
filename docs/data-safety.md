@@ -11,7 +11,7 @@ Source of truth for what the app actually does: `backend/public/privacy.html`, `
 | Device or other IDs | Yes (random app-generated device ID) | No | Required | Fraud prevention (one vote per device) | Not the Android advertising ID |
 
 - Data encrypted in transit: **Yes** once the production API is HTTPS (release builds block plain HTTP except to the device itself).
-- Users can request deletion: **Yes**: in-app Settings → Delete account (`DELETE /api/auth/me`), plus email.
+- Users can request deletion: **Yes**: in-app Map → Delete my report (`DELETE /api/pins/:id`, guests included), Settings → Delete account (`DELETE /api/auth/me`), plus email.
 - Ads: **No**. Data sold: **No**.
 
 Permissions to justify in the listing:

@@ -15,7 +15,7 @@ const { app, expireStalePins, _testing } = require('../index.js');
 
 let server, base;
 const ADMIN = { 'x-admin-key': 'test-admin-key' };
-const PRIVATE_FIELDS = ['voters', 'reporterId', 'photoUrl', 'photoHash', 'approvedBy'];
+const PRIVATE_FIELDS = ['voters', 'reporterId', 'photoUrl', 'photoHash', 'approvedBy', 'deleteKeyHash'];
 
 async function call(method, path, { body, headers = {} } = {}) {
   const res = await fetch(base + path, {
@@ -232,4 +232,57 @@ test('app error reports are stored, grouped, scrubbed and admin-only to read', a
   const e = list.find(x => x.message.startsWith('Boom'));
   assert.equal(e.count, 2, 'same bug is grouped');
   assert.ok(!e.message.includes('17.440081') && !e.message.includes('token=secret'), 'coordinates and query strings are scrubbed');
+});
+
+const createRaw = async (extra = {}, headers = {}) => (await call('POST', '/api/pins', { headers, body: { type: 'pothole', severity: 'Severe', ...spot(), ...extra } })).body;
+
+test('a guest can delete their own report with its key, once', async () => {
+  const { data, deleteKey } = await createRaw({ photoUrl: 'data:image/jpeg;base64,/9j/2Q==' });
+  assert.match(deleteKey, /^[0-9a-f]{48}$/);
+  const r = await call('DELETE', `/api/pins/${data.id}`, { body: { deleteKey } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.deleted, true);
+  assert.ok(!(await call('GET', '/api/pins')).body.data.some(p => p.id === data.id));
+  assert.equal((await call('GET', `/api/pins/${data.id}/photo`)).status, 404);
+  assert.equal((await call('DELETE', `/api/pins/${data.id}`, { body: { deleteKey } })).status, 404);
+});
+
+test('nobody else can delete a report', async () => {
+  const a = await createRaw({ reporterId: 'someone' });
+  const b = await createRaw();
+  for (const body of [undefined, {}, { deleteKey: '' }, { deleteKey: b.deleteKey }, { deleteKey: { $ne: null } }, { deleteKey: 'f'.repeat(48) }]) {
+    assert.equal((await call('DELETE', `/api/pins/${a.data.id}`, { body })).status, 403);
+  }
+  const { auth } = await signIn('+919000000071');
+  assert.equal((await call('DELETE', `/api/pins/${a.data.id}`, { headers: auth, body: {} })).status, 403);
+  assert.ok((await call('GET', '/api/pins')).body.data.some(p => p.id === a.data.id));
+});
+
+test('delete keys are only returned to the creator, not when merging or listing', async () => {
+  const at = spot();
+  const a = await createRaw(at);
+  const merged = await createRaw(at);
+  assert.equal(merged.merged, true);
+  assert.equal(merged.deleteKey, undefined);
+  const list = await call('GET', '/api/pins');
+  assert.ok(!list.text.includes(a.deleteKey) && !list.text.includes('deleteKeyHash'));
+});
+
+test('a signed-in reporter can delete without the key', async () => {
+  const { auth } = await signIn('+919000000072');
+  const { data } = await createRaw({}, auth);
+  const r = await call('DELETE', `/api/pins/${data.id}`, { headers: auth, body: {} });
+  assert.equal(r.body.deleted, true);
+});
+
+test('a hazard others confirmed stays, without the reporter\'s photo and note', async () => {
+  const { data, deleteKey } = await createRaw({ photoUrl: 'data:image/jpeg;base64,/9j/2Q==', description: 'outside my house' });
+  await call('POST', `/api/pins/${data.id}/feedback`, { body: { vote: 'confirm', deviceId: 'other-phone' } });
+  const r = await call('DELETE', `/api/pins/${data.id}`, { body: { deleteKey } });
+  assert.equal(r.body.deleted, false);
+  const kept = (await call('GET', '/api/pins')).body.data.find(p => p.id === data.id);
+  assert.equal(kept.hasPhoto, false);
+  assert.equal(kept.description, '');
+  assert.equal((await call('GET', `/api/pins/${data.id}/photo`)).status, 404);
+  assert.equal((await call('DELETE', `/api/pins/${data.id}`, { body: { deleteKey } })).status, 403);
 });

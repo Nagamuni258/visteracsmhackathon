@@ -51,6 +51,18 @@ function saveLocalSheetsRecord(rowObj) {
   }
 }
 
+// Reporter withdrew the report: drop its cached row too
+function removeLocalSheetsRecord(reportId) {
+  try {
+    if (!fs.existsSync(SHEETS_DB_PATH)) return;
+    const records = loadLocalSheetsRecords();
+    const left = records.filter(r => String(r.reportId) !== String(reportId));
+    if (left.length !== records.length) fs.writeFileSync(SHEETS_DB_PATH, JSON.stringify(left, null, 2), 'utf-8');
+  } catch (err) {
+    console.warn('Failed to remove cached Google Sheets record:', err.message);
+  }
+}
+
 /**
  * Upload hazard metadata and PDF to Google Sheets
  * Supports:
@@ -220,6 +232,7 @@ function doPost(e) {
 
 module.exports = {
   uploadReportToGoogleSheets,
+  removeLocalSheetsRecord,
   loadLocalSheetsRecords,
   getGoogleAppsScriptTemplate
 };

@@ -44,7 +44,7 @@ export default function CivicScreen({ onToast, initialTicket, onNavigateToMap })
     load();
     const t = setInterval(load, 10000);
     const unsub = api.subscribeToEvents(e => {
-      if (['hazard_detected', 'hazard_status_changed', 'hazard_approved'].includes(e.type)) load();
+      if (['hazard_detected', 'hazard_status_changed', 'hazard_approved', 'hazard_deleted'].includes(e.type)) load();
     });
     return () => { clearInterval(t); if (unsub) unsub(); };
   }, []);
