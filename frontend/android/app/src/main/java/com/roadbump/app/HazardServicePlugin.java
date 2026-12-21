@@ -11,16 +11,21 @@ import android.os.Build;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.util.Map;
+
 /**
  * JS bridge for HazardDetectionService.
  *   start({ apiBase, deviceId, token })  stop()  isRunning()
  *   addListener('hazard', cb)  -> { type, confidence, latitude, longitude }
+ *   addListener('reportSaved', cb)  a report was accepted; collect its delete key
+ *   getReportKeys() -> { keys: { pinId: deleteKey } }   removeReportKeys({ ids })
  */
 @CapacitorPlugin(name = "HazardService")
 public class HazardServicePlugin extends Plugin {
@@ -31,6 +36,10 @@ public class HazardServicePlugin extends Plugin {
         receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context ctx, Intent i) {
+                if (HazardDetectionService.ACTION_REPORT_SAVED.equals(i.getAction())) {
+                    notifyListeners("reportSaved", new JSObject());
+                    return;
+                }
                 JSObject d = new JSObject();
                 d.put("type", i.getStringExtra("type"));
                 d.put("confidence", i.getDoubleExtra("confidence", 0));
@@ -40,6 +49,7 @@ public class HazardServicePlugin extends Plugin {
             }
         };
         IntentFilter f = new IntentFilter(HazardDetectionService.ACTION_HAZARD);
+        f.addAction(HazardDetectionService.ACTION_REPORT_SAVED);
         ContextCompat.registerReceiver(getContext(), receiver, f, ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 
@@ -79,6 +89,26 @@ public class HazardServicePlugin extends Plugin {
         JSObject r = new JSObject();
         r.put("running", false);
         call.resolve(r);
+    }
+
+    @PluginMethod
+    public void getReportKeys(PluginCall call) {
+        JSObject keys = new JSObject();
+        for (Map.Entry<String, ?> e : ReportKeys.all(getContext()).entrySet()) keys.put(e.getKey(), String.valueOf(e.getValue()));
+        JSObject r = new JSObject();
+        r.put("keys", keys);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void removeReportKeys(PluginCall call) {
+        try {
+            JSArray ids = call.getArray("ids", new JSArray());
+            ReportKeys.remove(getContext(), ids.<String>toList());
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Invalid ids");
+        }
     }
 
     @PluginMethod

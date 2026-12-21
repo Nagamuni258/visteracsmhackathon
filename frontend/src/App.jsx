@@ -13,7 +13,7 @@ import { setErrorScreen } from './utils/errorReporter';
 import SettingsSheet, { loadSettings, saveSettings, applySettings } from './components/SettingsSheet';
 import {
   getLightLevel, startBackgroundDetection, stopBackgroundDetection,
-  isBackgroundDetectionRunning, onBackgroundHazard
+  isBackgroundDetectionRunning, onBackgroundHazard, syncBackgroundReportKeys
 } from './utils/nativeBridge';
 
 export default function App() {
@@ -46,6 +46,8 @@ export default function App() {
       showToast(`🛰️ Background detection: ${h.type} (${Math.round(h.confidence * 100)}%) reported`);
     });
   }, [showToast]);
+
+  useEffect(() => syncBackgroundReportKeys(), []);
 
   const toggleBackgroundDetection = async () => {
     try {

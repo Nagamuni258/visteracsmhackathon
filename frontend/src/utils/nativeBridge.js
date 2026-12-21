@@ -2,6 +2,7 @@
 // In a plain browser these fall back gracefully.
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { api, getDeviceId, getAuth } from '../api';
+import { collectNativeKeys } from './myReports';
 
 const AmbientLight = registerPlugin('AmbientLight');
 const HazardService = registerPlugin('HazardService');
@@ -85,4 +86,19 @@ export function onBackgroundHazard(cb) {
   if (!isNative()) return () => {};
   const handle = HazardService.addListener('hazard', cb);
   return () => { Promise.resolve(handle).then(h => h && h.remove()); };
+}
+
+// Makes background reports deletable from the Map: collects their delete keys now,
+// whenever the app comes back to the front, and as each report is accepted.
+export function syncBackgroundReportKeys() {
+  if (!isNative()) return () => {};
+  const collect = () => collectNativeKeys(HazardService).catch(() => { /* old APK; retried next time */ });
+  const onVisible = () => document.visibilityState === 'visible' && collect();
+  collect();
+  document.addEventListener('visibilitychange', onVisible);
+  const handle = HazardService.addListener('reportSaved', collect);
+  return () => {
+    document.removeEventListener('visibilitychange', onVisible);
+    Promise.resolve(handle).then(h => h && h.remove());
+  };
 }

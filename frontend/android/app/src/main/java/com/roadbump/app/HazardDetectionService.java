@@ -29,6 +29,8 @@ import androidx.core.content.ContextCompat;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -50,6 +52,7 @@ public class HazardDetectionService extends Service implements SensorEventListen
     public static final String TAG = "RoadBumpService";
     public static final String PREFS = "roadbump_service";
     public static final String ACTION_HAZARD = "com.roadbump.app.HAZARD_DETECTED";
+    public static final String ACTION_REPORT_SAVED = "com.roadbump.app.REPORT_SAVED";
     private static final String CHANNEL_ID = "roadbump_detection";
     private static final int NOTIF_ID = 4201;
 
@@ -204,21 +207,38 @@ public class HazardDetectionService extends Service implements SensorEventListen
             try {
                 c = (HttpURLConnection) new URL(apiBase + "/pins").openConnection();
                 c.setRequestMethod("POST");
-                c.setConnectTimeout(5000);
-                c.setReadTimeout(8000);
+                c.setConnectTimeout(15_000);
+                c.setReadTimeout(75_000); // the server can take up to a minute to wake
                 c.setDoOutput(true);
                 c.setRequestProperty("Content-Type", "application/json");
                 if (!token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
                 try (OutputStream os = c.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
                 }
-                Log.i(TAG, "Reported hazard, HTTP " + c.getResponseCode());
+                int status = c.getResponseCode();
+                Log.i(TAG, "Reported hazard, HTTP " + status);
+                if (status == HttpURLConnection.HTTP_CREATED) {
+                    String[] k = ReportKeys.parse(readBody(c));
+                    if (k != null) {
+                        ReportKeys.save(this, k[0], k[1]);
+                        sendBroadcast(new Intent(ACTION_REPORT_SAVED).setPackage(getPackageName()));
+                    }
+                }
             } catch (Exception e) {
                 Log.w(TAG, "Report failed (offline?)", e);
             } finally {
                 if (c != null) c.disconnect();
             }
         });
+    }
+
+    private static String readBody(HttpURLConnection c) throws java.io.IOException {
+        try (InputStream in = c.getInputStream()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            for (int n; (n = in.read(buf)) > 0 && out.size() < 65_536; ) out.write(buf, 0, n);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
     }
 
     // --------------------------------------------------------------- location

@@ -102,9 +102,9 @@ jobs:
           npm ci
           npm run build
           npx cap sync android
-      - name: Assemble debug APK
+      - name: Unit tests and debug APK
         working-directory: frontend/android
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew :app:testDebugUnitTest assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk

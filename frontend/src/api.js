@@ -1,5 +1,6 @@
 // Dynamically resolve API URL so USB tethering / local network IP works seamlessly on Android
 import { dHashFromDataUrl } from './utils/photoHash';
+import { rememberReports, forgetReport, reportKey } from './utils/myReports';
 
 export const DEFAULT_LAN_IP = '172.16.2.161';
 let detectedFastBase = null;
@@ -92,27 +93,6 @@ const writeQueue = (q) => {
   }
 };
 
-// ---- Delete keys for reports sent from this phone ({ pinId: key }) ----
-const MY_REPORTS_KEY = 'roadbump_my_reports';
-const MAX_MY_REPORTS = 500;
-const readMyReports = () => {
-  try { return JSON.parse(localStorage.getItem(MY_REPORTS_KEY) || '{}') || {}; } catch { return {}; }
-};
-const writeMyReports = (map) => {
-  try { localStorage.setItem(MY_REPORTS_KEY, JSON.stringify(map)); } catch { /* storage full */ }
-};
-const rememberMyReport = (id, key) => {
-  if (!id || !key) return;
-  const entries = Object.entries(readMyReports()).filter(([k]) => k !== String(id));
-  writeMyReports(Object.fromEntries([...entries, [String(id), key]].slice(-MAX_MY_REPORTS)));
-};
-const forgetMyReport = (id) => {
-  const map = readMyReports();
-  delete map[String(id)];
-  writeMyReports(map);
-};
-export const isMyReport = (id) => !!id && Object.hasOwn(readMyReports(), String(id));
-
 const postPin = async (pinData) => {
   // Fingerprint the photo so the server can reject re-used images
   if (!pinData.photoHash && typeof pinData.photoUrl === 'string' && pinData.photoUrl.startsWith('data:image')) {
@@ -124,7 +104,7 @@ const postPin = async (pinData) => {
     body: JSON.stringify(pinData)
   });
   const out = await res.json();
-  if (out && out.success && out.deleteKey && out.data) rememberMyReport(out.data.id, out.deleteKey);
+  if (out && out.success && out.deleteKey && out.data) rememberReports({ [out.data.id]: out.deleteKey });
   return out;
 };
 
@@ -268,10 +248,10 @@ export const api = {
     const res = await fetch(`${getApiBase()}/pins/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: jsonHeaders(),
-      body: JSON.stringify({ deleteKey: readMyReports()[String(id)] })
+      body: JSON.stringify({ deleteKey: reportKey(id) })
     });
     const out = await res.json();
-    if (out.success || out.code === 'not_found') forgetMyReport(id);
+    if (out.success || out.code === 'not_found') forgetReport(id);
     return out;
   },
 

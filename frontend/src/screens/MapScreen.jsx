@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import L from 'leaflet';
-import { api, HYD_DEFAULT_COORDS, isMyReport } from '../api';
+import { api, HYD_DEFAULT_COORDS } from '../api';
+import { isMyReport } from '../utils/myReports';
 import { t } from '../i18n';
 import { createTileLayer, TILE_PROVIDERS, DEFAULT_PROVIDER, downloadArea, countAreaTiles } from '../utils/tileCache';
 
