@@ -197,6 +197,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
           ...prev,
           latitude: engineState.latitude,
           longitude: engineState.longitude,
+          accuracy: Number.isFinite(engineState.accuracy) ? Math.round(engineState.accuracy) : prev.accuracy,
           isRealGps: true
         }));
       }
@@ -367,7 +368,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
             </span>
             <span className="text-[10px] font-mono font-semibold text-clay-subtle truncate">
               {userLocation.isRealGps
-                ? `${userLocation.latitude.toFixed(4)}°N, ${userLocation.longitude.toFixed(4)}°E (±${userLocation.accuracy}m)`
+                ? `${userLocation.latitude.toFixed(4)}°N, ${userLocation.longitude.toFixed(4)}°E ${userLocation.accuracy == null ? '(checking accuracy…)' : `(±${userLocation.accuracy}m)`}`
                 : 'No position yet'}
             </span>
           </div>
@@ -381,7 +382,7 @@ export default function HudScreen({ onNavigateMap, onToast }) {
             satellite_alt
           </span>
           <span className="text-[10px] font-bold text-clay-teal font-mono">
-            {!userLocation.isRealGps ? 'NO FIX' : userLocation.accuracy <= 20 ? 'REAL LOCK' : 'WEAK FIX'}
+            {!userLocation.isRealGps ? 'NO FIX' : userLocation.accuracy == null ? 'CHECKING' : userLocation.accuracy <= 20 ? 'REAL LOCK' : 'WEAK FIX'}
           </span>
         </div>
         )}
