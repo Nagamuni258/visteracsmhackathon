@@ -3,6 +3,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { api, getDeviceId, getAuth } from '../api';
 import { collectNativeKeys } from './myReports';
+import { t, speechLang } from '../i18n';
 
 const AmbientLight = registerPlugin('AmbientLight');
 const HazardService = registerPlugin('HazardService');
@@ -58,14 +59,48 @@ export async function getLightLevel() {
   return { lowLight: h >= 19 || h < 6, brightness: -1, lux: -1, source: 'clock' };
 }
 
-export async function startBackgroundDetection() {
-  if (!isNative()) throw new Error('Background detection needs the Android app');
-  const auth = getAuth();
-  return HazardService.start({
-    apiBase: api.getBaseUrl(),
-    deviceId: getDeviceId(),
-    token: (auth && auth.token) || ''
-  });
+// What the background service needs to warn in the user's language with the app closed
+function serviceConfig(settings) {
+  const texts = { textTitle: t('bg.title'), textWatching: t('bg.watching'), textCount: t('bg.count') };
+  for (const type of ['pothole', 'speed-breaker', 'metal-plate', 'hazard']) {
+    texts[`name_${type}`] = t(`type.${type}`);
+    texts[`phrase_${type}`] = t('voice.ahead', { type: t(`type.${type}`), m: '{m}' });
+  }
+  const [quietStart, quietEnd] = settings.quiet && settings.quiet !== 'off' ? settings.quiet.split('-').map(Number) : [-1, -1];
+  return {
+    apiBase: api.getBaseUrl(), deviceId: getDeviceId(), token: getAuth()?.token || '',
+    voice: settings.voiceAlerts !== false, quietStart, quietEnd, speechLang: speechLang(), texts,
+    speedGateKmh: settings.speedGateKmH, thresholdG: settings.thresholdG
+  };
+}
+
+export async function startBackgroundDetection(settings) {
+  if (!isNative()) throw new Error(t('settings.androidOnly'));
+  return HazardService.start(serviceConfig(settings));
+}
+
+export function updateBackgroundSettings(settings) {
+  if (isNative()) HazardService.configure(serviceConfig(settings)).catch(() => { /* old APK */ });
+}
+
+// Speaks through Android. Returns false in a browser; calls onSilent when the phone has no
+// voice for the language.
+export function nativeSpeak(text, lang, onSilent) {
+  if (!isNative()) return false;
+  HazardService.speak({ text, lang }).then(r => { if (!r.spoken) onSilent(); }, onSilent);
+  return true;
+}
+
+// Opens the share menu; copies the text where there is none. Resolves to 'shared' | 'copied' | 'cancelled'.
+export async function shareText(title, text) {
+  if (isNative()) {
+    try { await HazardService.share({ title, text }); return 'shared'; } catch { /* old APK */ }
+  }
+  if (navigator.share) {
+    try { await navigator.share({ title, text }); return 'shared'; } catch { return 'cancelled'; }
+  }
+  await navigator.clipboard.writeText(text);
+  return 'copied';
 }
 
 export async function stopBackgroundDetection() {

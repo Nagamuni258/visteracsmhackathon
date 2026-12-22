@@ -1,38 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
-import { sensorEngine } from '../services/sensorEngine';
 import { tripRecorder } from '../services/tripRecorder';
 import { isNative, openAppSettings } from '../utils/nativeBridge';
-import { resetOnboarding } from './Onboarding';
+import { resetOnboarding } from './onboardingState';
 import { getCacheStats, clearTileCache } from '../utils/tileCache';
-import { t, LANGUAGES, setLanguage, detectLanguage } from '../i18n';
+import { t, LANGUAGES } from '../i18n';
 
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.1.0';
-const SETTINGS_KEY = 'roadbump_settings';
-
-export function loadSettings() {
-  try {
-    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, thresholdG: 0.35, lang: detectLanguage(), quiet: '22-5', crashReports: true, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
-  } catch {
-    return { voiceAlerts: true, nightFlash: false, speedGateKmH: 10, thresholdG: 0.35, lang: detectLanguage(), quiet: '22-5', crashReports: true };
-  }
-}
-
-export function saveSettings(s) {
-  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* storage full */ }
-  applySettings(s);
-}
-
-export function applySettings(s) {
-  sensorEngine.config.voiceAlerts = s.voiceAlerts;
-  sensorEngine.config.speedGateKmH = s.speedGateKmH;
-  if (Number.isFinite(s.thresholdG)) sensorEngine.config.thresholdG = s.thresholdG;
-  setLanguage(s.lang);
-  const [qs, qe] = s.quiet && s.quiet !== 'off' ? s.quiet.split('-').map(Number) : [null, null];
-  sensorEngine.config.quietStart = qs;
-  sensorEngine.config.quietEnd = qe;
-}
-
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.0';
 function Row({ icon, title, subtitle, children, onClick, danger }) {
   const Tag = onClick ? 'button' : 'div';
   return (
@@ -98,7 +72,7 @@ export default function SettingsSheet({
       if (!res.success) throw new Error(res.message || 'Could not delete account');
       api.signOut();
       onSignedOut();
-      onToast('Your account and personal data were deleted');
+      onToast(t('settings.delDone'));
       onClose();
     } catch (e) {
       onToast(`⚠️ ${e.message}`);
@@ -113,7 +87,7 @@ export default function SettingsSheet({
       <div className="w-full max-w-md max-h-[88vh] overflow-y-auto bg-[#EEF2F7] rounded-t-3xl sm:rounded-3xl pb-safe" onClick={e => e.stopPropagation()}>
         <div className="sticky top-0 bg-[#EEF2F7] px-5 pt-4 pb-2 flex items-center justify-between z-10">
           <h2 id="settings-title" className="text-lg font-extrabold text-slate-900">{t('settings.title')}</h2>
-          <button type="button" aria-label="Close settings" onClick={onClose} className="w-9 h-9 rounded-full bg-white flex items-center justify-center text-slate-500">
+          <button type="button" aria-label={t('a11y.close')} onClick={onClose} className="w-9 h-9 rounded-full bg-white flex items-center justify-center text-slate-500">
             <span aria-hidden="true" className="material-symbols-outlined text-[20px]">close</span>
           </button>
         </div>
@@ -124,8 +98,8 @@ export default function SettingsSheet({
             <div className="bg-white rounded-2xl overflow-hidden">
               {authUser ? (
                 <>
-                  <Row icon="verified_user" title={authUser.phoneMasked} subtitle={authUser.role === 'admin' ? 'Signed in • municipal admin' : 'Signed in'} />
-                  <Row icon="logout" title={t('settings.signOut')} onClick={() => { api.signOut(); onSignedOut(); onToast('Signed out'); }} />
+                  <Row icon="verified_user" title={authUser.phoneMasked} subtitle={t(authUser.role === 'admin' ? 'settings.admin' : 'settings.signedIn')} />
+                  <Row icon="logout" title={t('settings.signOut')} onClick={() => { api.signOut(); onSignedOut(); onToast(t('toast.signedOut')); }} />
                   <Row icon="delete_forever" title={t('settings.delete')} subtitle={t('settings.deleteHint')} danger onClick={() => setConfirmDelete(true)} />
                 </>
               ) : (
@@ -151,11 +125,11 @@ export default function SettingsSheet({
           <section>
             <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('settings.alerts')}</h3>
             <div className="bg-white rounded-2xl overflow-hidden">
-              <Row icon="record_voice_over" title={t('settings.voice')} subtitle={'"Pothole ahead, 50 meters"'}>
-                <Toggle label="Voice alerts" on={settings.voiceAlerts} onChange={v => update({ voiceAlerts: v })} />
+              <Row icon="record_voice_over" title={t('settings.voice')} subtitle={t('settings.voiceExample')}>
+                <Toggle label={t('settings.voice')} on={settings.voiceAlerts} onChange={v => update({ voiceAlerts: v })} />
               </Row>
               <Row icon="flash_on" title={t('settings.nightFlash')} subtitle={t('settings.nightFlashHint')}>
-                <Toggle label="Night flash" on={settings.nightFlash} onChange={v => update({ nightFlash: v })} />
+                <Toggle label={t('settings.nightFlash')} on={settings.nightFlash} onChange={v => update({ nightFlash: v })} />
               </Row>
               <Row icon="bedtime" title={t('settings.quiet')} subtitle={t('settings.quietPick')}>
                 <select aria-label={t('settings.quiet')} value={settings.quiet || '22-5'}
@@ -174,15 +148,15 @@ export default function SettingsSheet({
             <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('settings.detection')}</h3>
             <div className="bg-white rounded-2xl overflow-hidden">
               <Row icon="speed" title={t('settings.speed')} subtitle={t('settings.speedHint')}>
-                <select aria-label="Auto-report speed" value={settings.speedGateKmH}
+                <select aria-label={t('settings.speed')} value={settings.speedGateKmH}
                   onChange={e => update({ speedGateKmH: Number(e.target.value) })}
                   className="rounded-xl border-slate-200 text-sm py-1.5 pl-2 pr-7">
                   {[10, 15, 20, 30].map(v => <option key={v} value={v}>{v} km/h</option>)}
                 </select>
               </Row>
               <Row icon="satellite_alt" title={t('settings.background')}
-                subtitle={isNative() ? t('settings.backgroundHint') : 'Available in the Android app'}>
-                <Toggle label="Background detection" on={bgDetection} onChange={onToggleBackground} disabled={!isNative()} />
+                subtitle={t(isNative() ? 'settings.backgroundNew' : 'settings.androidOnly')}>
+                <Toggle label={t('settings.background')} on={bgDetection} onChange={onToggleBackground} disabled={!isNative()} />
               </Row>
             </div>
           </section>
@@ -191,8 +165,8 @@ export default function SettingsSheet({
             <h3 className="px-1 pb-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('settings.offline')}</h3>
             <div className="bg-white rounded-2xl overflow-hidden">
               <Row icon="map" title={t('settings.tiles')}
-                subtitle={tiles ? `${tiles.tiles} of ${tiles.maxTiles} tiles${tiles.bytes ? ` • app storage ${(tiles.bytes / 1048576).toFixed(0)} MB` : ''}. Areas you view are kept for offline use.` : 'Checking…'} />
-              <Row icon="delete_sweep" title={t('settings.clearTiles')} onClick={async () => { await clearTileCache(); setTiles(await getCacheStats()); onToast('Saved map tiles cleared'); }} />
+                subtitle={tiles ? t('settings.tilesInfo', { n: tiles.tiles, max: tiles.maxTiles }) : t('settings.checking')} />
+              <Row icon="delete_sweep" title={t('settings.clearTiles')} onClick={async () => { await clearTileCache(); setTiles(await getCacheStats()); onToast(t('toast.cleared')); }} />
             </div>
           </section>
 
@@ -203,7 +177,7 @@ export default function SettingsSheet({
               <Row icon="bug_report" title={t('settings.crash')} subtitle={t('settings.crashHint')}>
                 <Toggle label={t('settings.crash')} on={settings.crashReports !== false} onChange={v => update({ crashReports: v })} />
               </Row>
-              {isNative() && <Row icon="app_settings_alt" title={t('settings.permissions')} subtitle="Location, camera, notifications" onClick={openAppSettings} />}
+              {isNative() && <Row icon="settings" title={t('settings.permissions')} subtitle={t('settings.permList')} onClick={openAppSettings} />}
               <Row icon="school" title={t('settings.intro')} onClick={() => { resetOnboarding(); window.location.reload(); }} />
               <Row icon="info" title={t('settings.version')} subtitle={`RoadBump ${APP_VERSION}`} onClick={() => setDevTaps(n => n + 1)} />
             </div>
@@ -243,14 +217,14 @@ export default function SettingsSheet({
       {confirmDelete && (
         <div className="fixed inset-0 z-[310] bg-black/50 flex items-center justify-center p-6" onClick={e => { e.stopPropagation(); setConfirmDelete(false); }}>
           <div className="bg-white rounded-3xl p-6 max-w-sm w-full flex flex-col gap-3" role="alertdialog" aria-labelledby="del-title" onClick={e => e.stopPropagation()}>
-            <h3 id="del-title" className="text-lg font-extrabold text-slate-900">Delete your account?</h3>
+            <h3 id="del-title" className="text-lg font-extrabold text-slate-900">{t('settings.delTitle')}</h3>
             <p className="text-sm text-slate-600">
-              This permanently deletes your movement logs and removes your votes. Hazards you reported stay on the map without your name. This cannot be undone.
+              {t('settings.delBody')}
             </p>
             <div className="flex gap-2 pt-2">
-              <button type="button" className="flex-1 h-11 rounded-xl bg-slate-100 font-bold text-slate-700" onClick={() => setConfirmDelete(false)}>Cancel</button>
+              <button type="button" className="flex-1 h-11 rounded-xl bg-slate-100 font-bold text-slate-700" onClick={() => setConfirmDelete(false)}>{t('map.cancel')}</button>
               <button type="button" disabled={deleting} className="flex-1 h-11 rounded-xl bg-red-600 font-bold text-white disabled:opacity-60" onClick={deleteAccount}>
-                {deleting ? 'Deleting…' : 'Delete'}
+                {deleting ? t('settings.deleting') : t('mine.yes')}
               </button>
             </div>
           </div>

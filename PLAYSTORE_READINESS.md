@@ -51,6 +51,13 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 33 | Users can delete their own reports (guests too, background reports included) | ✅ |
 | 34 | Reports made offline are kept until accepted, never counted twice | ✅ app and background service; 🧑 confirm on a real drive |
 | 35 | Device IDs and movement logs are not reachable by other users | ✅ live feed uses a salted hash; Android cloud backup off |
+| 36 | Warnings on every screen, and with the screen off (no Firebase needed) | ✅ one alert service in the app, one in the background service; 🧑 confirm on a real drive |
+| 37 | Spoken warnings in the installed app | ✅ Android speech engine (WebView has none), tone when the phone has no voice for the language |
+| 38 | Warnings without internet | ✅ last hazard list is kept; never says "clear" without a list |
+| 39 | 2-of-3 window consensus, any phone orientation, any sensor rate | ✅ JS and Java checked against the same recording |
+| 40 | Report offensive photos/notes (Play rule for user content) | ✅ two complaints hide it, admin decides |
+| 41 | Votes only within 500 m; faded hazards return when seen again | ✅ |
+| 42 | Complaint text + PDF to share with a road department | ✅ |
 
 ## Build commands
 

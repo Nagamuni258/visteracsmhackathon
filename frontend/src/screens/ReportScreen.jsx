@@ -1,21 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { requestPermissions, openAppSettings } from '../utils/nativeBridge';
+import { location } from '../services/location';
+import { pinStore } from '../services/pinStore';
+import { useService, TYPES, TYPE_ICON } from '../components/ui';
 import { t } from '../i18n';
 
-const TYPES = [
-  { id: 'pothole', icon: 'warning' },
-  { id: 'speed-breaker', icon: 'speed' },
-  { id: 'metal-plate', icon: 'shield' }
-];
 const SEVERITIES = [
-  { level: 1, label: 'Minor', hint: 'Small, easy to avoid', color: '#10b981' },
-  { level: 2, label: 'Moderate', hint: 'Uncomfortable, slow down', color: '#f59e0b' },
-  { level: 3, label: 'Severe', hint: 'Can damage tyres', color: '#ef4444' },
-  { level: 4, label: 'Critical', hint: 'Dangerous, especially for bikes', color: '#7f1d1d' }
+  { level: 1, label: 'Minor', color: '#10b981' },
+  { level: 2, label: 'Moderate', color: '#f59e0b' },
+  { level: 3, label: 'Severe', color: '#ef4444' },
+  { level: 4, label: 'Critical', color: '#7f1d1d' }
 ];
 const MAX_ACCURACY_M = 50;
-const MAX_PHOTO_PX = 1280;
+const MAX_PHOTO_PX = 1024; // enough to judge a pothole, about 100 KB to send
 
 // Downscale + JPEG-compress so uploads stay small on mobile data
 function compressImage(dataUrl) {
@@ -27,39 +25,28 @@ function compressImage(dataUrl) {
       c.width = Math.round(img.width * scale);
       c.height = Math.round(img.height * scale);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      resolve(c.toDataURL('image/jpeg', 0.8));
+      resolve(c.toDataURL('image/jpeg', 0.72));
     };
     img.onerror = () => resolve(dataUrl);
     img.src = dataUrl;
   });
 }
 
-export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onReportSubmitted }) {
+export default function ReportScreen({ onToast, onViewOnMap }) {
+  const gps = useService(location);
+  const fix = gps.fix ? { lat: gps.latitude, lng: gps.longitude, acc: gps.accuracy, heading: gps.heading } : null;
   const [photo, setPhoto] = useState(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState(null);
   const [type, setType] = useState('pothole');
   const [severity, setSeverity] = useState(2);
   const [note, setNote] = useState('');
-  const [fix, setFix] = useState(null);
-  const [gpsError, setGpsError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState(null);
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const fileRef = useRef(null);
-
-  // Live GPS while this screen is open
-  useEffect(() => {
-    if (!navigator.geolocation) { setGpsError('This device has no GPS'); return undefined; }
-    const id = navigator.geolocation.watchPosition(
-      p => { setFix({ lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy), heading: p.coords.heading }); setGpsError(null); },
-      e => setGpsError(e.code === 1 ? 'Location permission is off. Allow it in Android settings to report.' : 'Waiting for GPS signal…'),
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
-    );
-    return () => navigator.geolocation.clearWatch(id);
-  }, []);
 
   const stopCamera = () => {
     if (streamRef.current) streamRef.current.getTracks().forEach(track => track.stop());
@@ -71,17 +58,17 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
     setCameraError(null);
     const p = await requestPermissions(['camera']);
     if (p.camera === 'denied') {
-      setCameraError('Camera permission is off. Allow it in Android settings, or choose a photo instead.');
+      setCameraError('report.camDenied');
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false
       });
       streamRef.current = stream;
       setCameraOn(true);
     } catch (e) {
-      setCameraError(e.name === 'NotAllowedError' ? 'Camera permission is off. Allow it in Android settings, or choose a photo instead.' : 'Camera unavailable. Choose a photo instead.');
+      setCameraError(e.name === 'NotAllowedError' ? 'report.camDenied' : 'report.camNone');
     }
   };
 
@@ -93,7 +80,7 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
     v.play().catch(e => {
       if (e.name === 'AbortError') return; // camera closed while starting
       stopCamera();
-      setCameraError('Camera unavailable. Choose a photo instead.');
+      setCameraError('report.camNone');
     });
   }, [cameraOn]);
 
@@ -133,7 +120,8 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
         severityLevel: severity,
         latitude: +fix.lat.toFixed(6),
         longitude: +fix.lng.toFixed(6),
-        heading: Number.isFinite(fix.heading) ? Math.round(fix.heading) : undefined,
+        heading: fix.heading === null ? undefined : Math.round(fix.heading),
+        speed: +gps.speedKmh.toFixed(1),
         photoUrl: photo,
         description: note.trim(),
         source: 'camera_citizen'
@@ -144,9 +132,9 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
         return;
       }
       setResult({ pin: res.data, merged: !!res.merged, queued: !!res.queued });
-      if (onReportSubmitted) onReportSubmitted(res.data);
+      if (!res.queued) pinStore.upsert(res.data);
     } catch {
-      onToast('Could not send the report. Check your connection and try again.');
+      onToast(t('toast.notSent'));
     } finally {
       setSubmitting(false);
     }
@@ -171,7 +159,7 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
         <div className="flex gap-2 w-full">
           {!result.queued && result.pin && (
             <button type="button" className="flex-1 h-12 rounded-2xl bg-[#1A73E8] text-white font-bold"
-              onClick={() => onApproveAndNavigateToMap && onApproveAndNavigateToMap(result.pin)}>{t('report.viewMap')}</button>
+              onClick={() => onViewOnMap(result.pin)}>{t('report.viewMap')}</button>
           )}
           <button type="button" className="flex-1 h-12 rounded-2xl bg-white border border-slate-200 font-bold text-slate-700" onClick={reset}>{t('report.another')}</button>
         </div>
@@ -187,16 +175,16 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
       <section className="bg-white rounded-3xl p-3 flex flex-col gap-3 shadow-sm">
         <div className="relative w-full aspect-[4/3] rounded-2xl overflow-hidden bg-slate-900 flex items-center justify-center">
           {photo ? (
-            <img src={photo} alt="Your hazard photo" className="w-full h-full object-cover" />
+            <img src={photo} alt={t('report.photoAlt')} className="w-full h-full object-cover" />
           ) : cameraOn ? (
             <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
           ) : (
             <div className="flex flex-col items-center gap-2 text-slate-300 px-6 text-center">
               <span aria-hidden="true" className="material-symbols-outlined text-[48px]">photo_camera</span>
               <span className="text-sm">{t('report.photoHint')}</span>
-              {cameraError && <span className="text-xs text-amber-300">{cameraError}</span>}
-              {cameraError && cameraError.startsWith('Camera permission') && (
-                <button type="button" className="mt-1 h-9 px-3 rounded-xl bg-white text-slate-800 text-xs font-bold" onClick={openAppSettings}>Open Android settings</button>
+              {cameraError && <span className="text-xs text-amber-300">{t(cameraError)}</span>}
+              {cameraError === 'report.camDenied' && (
+                <button type="button" className="mt-1 h-9 px-3 rounded-xl bg-white text-slate-800 text-xs font-bold" onClick={openAppSettings}>{t('report.openSettings')}</button>
               )}
             </div>
           )}
@@ -223,16 +211,16 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
       {/* 2. What and how bad */}
       <section className="bg-white rounded-3xl p-4 flex flex-col gap-3 shadow-sm">
         <h2 className="text-sm font-bold text-slate-700">{t('report.what')}</h2>
-        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Hazard type">
-          {TYPES.map(ty => (
-            <button key={ty.id} type="button" role="radio" aria-checked={type === ty.id} onClick={() => setType(ty.id)}
-              className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-0.5 text-xs font-bold ${type === ty.id ? 'border-[#1A73E8] bg-blue-50 text-[#1A73E8]' : 'border-slate-200 text-slate-600'}`}>
-              <span aria-hidden="true" className="material-symbols-outlined text-[22px]">{ty.icon}</span>{t(`type.${ty.id}`)}
+        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t('report.what')}>
+          {TYPES.map(id => (
+            <button key={id} type="button" role="radio" aria-checked={type === id} onClick={() => setType(id)}
+              className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-0.5 text-xs font-bold ${type === id ? 'border-[#1A73E8] bg-blue-50 text-[#1A73E8]' : 'border-slate-200 text-slate-600'}`}>
+              <span aria-hidden="true" className="material-symbols-outlined text-[22px]">{TYPE_ICON[id]}</span>{t(`type.${id}`)}
             </button>
           ))}
         </div>
         <h2 className="text-sm font-bold text-slate-700 pt-1">{t('report.howBad')}</h2>
-        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Severity">
+        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('report.howBad')}>
           {SEVERITIES.map(s => (
             <button key={s.level} type="button" role="radio" aria-checked={severity === s.level} onClick={() => setSeverity(s.level)}
               className={`rounded-2xl border px-3 py-2 text-left ${severity === s.level ? 'border-2' : 'border-slate-200'}`}
@@ -256,13 +244,13 @@ export default function ReportScreen({ onToast, onApproveAndNavigateToMap, onRep
         <div className="flex-1 min-w-0">
           <p className="text-sm font-bold text-slate-800">{gpsOk ? t('report.locked') : fix ? t('report.improving') : t('report.finding')}</p>
           <p className="text-xs text-slate-500 font-mono truncate">
-            {fix ? `${fix.lat.toFixed(5)}, ${fix.lng.toFixed(5)} • ±${fix.acc} m` : gpsError || t('report.standNear')}
+            {fix ? `${fix.lat.toFixed(5)}, ${fix.lng.toFixed(5)} • ±${fix.acc} m` : t(gps.denied ? 'gps.denied' : 'report.standNear')}
           </p>
         </div>
-        {!fix && gpsError && gpsError.startsWith('Location permission') && (
+        {gps.denied && (
           <button type="button" className="h-9 px-3 rounded-xl bg-[#1A73E8] text-white text-xs font-bold"
-            onClick={async () => { const p = await requestPermissions(['location']); if (p.location === 'granted') window.location.reload(); else openAppSettings(); }}>
-            Fix
+            onClick={async () => { const p = await requestPermissions(['location']); if (p.location === 'granted') location.watch(); else openAppSettings(); }}>
+            {t('gps.fix')}
           </button>
         )}
       </section>

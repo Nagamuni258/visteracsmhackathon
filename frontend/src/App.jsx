@@ -1,516 +1,244 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, getDeviceId } from './api';
 import { sensorEngine } from './services/sensorEngine';
+import { location } from './services/location';
+import { pinStore } from './services/pinStore';
+import { alerts } from './services/alerts';
 import { isOwnEvent } from './utils/ownEvent';
-import HudScreen from './screens/HudScreen';
-import MapScreen from './screens/MapScreen';
-import ReportScreen from './screens/ReportScreen';
-import SensorScreen from './screens/SensorScreen';
-import CivicScreen from './screens/CivicScreen';
-import LoginSheet from './components/LoginSheet';
-import Onboarding, { needsOnboarding } from './components/Onboarding';
-import { t } from './i18n';
+import { isMyReport } from './utils/myReports';
+import { distanceMeters, formatDistance } from './utils/geo';
 import { setErrorScreen } from './utils/errorReporter';
-import SettingsSheet, { loadSettings, saveSettings, applySettings } from './components/SettingsSheet';
+import { t } from './i18n';
+import HudScreen from './screens/HudScreen';
+import { Icon, useService, TYPES } from './components/ui';
+import { needsOnboarding } from './components/onboardingState';
+import { loadSettings, saveSettings, applySettings } from './components/settingsStore';
 import {
   getLightLevel, startBackgroundDetection, stopBackgroundDetection,
-  isBackgroundDetectionRunning, onBackgroundHazard, syncBackgroundReportKeys
+  isBackgroundDetectionRunning, onBackgroundHazard, syncBackgroundReportKeys, updateBackgroundSettings
 } from './utils/nativeBridge';
 
-export default function App() {
-  const [activeTab, setActiveTab] = useState('hud'); // 'hud', 'map', 'report', 'sensor', 'civic'
-  const [toastMessage, setToastMessage] = useState(null);
-  const [settings, setSettings] = useState(() => { const st = loadSettings(); applySettings(st); return st; });
-  const [nightFlashActive, setNightFlashActive] = useState(settings.nightFlash);
-  const [emergencyAlertActive, setEmergencyAlertActive] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
-  const [newCivicTicket, setNewCivicTicket] = useState(null);
-  const [focusedMapPin, setFocusedMapPin] = useState(null);
-  const [peerHazardAlert, setPeerHazardAlert] = useState(null);
-  const showToast = useCallback((msg) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
-  }, []);
+// Everything that is not on the first screen loads when it is opened
+const MapScreen = lazy(() => import('./screens/MapScreen'));
+const ReportScreen = lazy(() => import('./screens/ReportScreen'));
+const SensorScreen = lazy(() => import('./screens/SensorScreen'));
+const CivicScreen = lazy(() => import('./screens/CivicScreen'));
+const SettingsSheet = lazy(() => import('./components/SettingsSheet'));
+const LoginSheet = lazy(() => import('./components/LoginSheet'));
+const Onboarding = lazy(() => import('./components/Onboarding'));
+const QuickReport = lazy(() => import('./components/QuickReport'));
 
-  const [authUser, setAuthUser] = useState(api.getUser());
+const TABS = [['hud', 'speed'], ['map', 'explore'], ['report', 'photo_camera'], ['sensor', 'tune'], ['civic', 'policy']];
+const NEARBY_M = 500;
+const typeName = type => t(`type.${TYPES.includes(type) ? type : 'hazard'}`);
+const isGuest = () => { try { return localStorage.getItem('roadbump_guest') === '1'; } catch { return false; } };
+const setGuest = on => { try { if (on) localStorage.setItem('roadbump_guest', '1'); else localStorage.removeItem('roadbump_guest'); } catch { /* storage unavailable */ } };
+
+function ConnectionBadge() {
+  const { online, loaded, updatedAt } = useService(pinStore);
+  const [dot, text] = !online ? ['bg-amber-500', updatedAt ? t('conn.saved') : t('conn.connecting')] : loaded ? ['bg-emerald-500', t('conn.live')] : ['bg-slate-400', t('conn.connecting')];
+  return <span className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600"><span className={`w-2 h-2 rounded-full shrink-0 ${dot}`} /><span className="truncate">{text}</span></span>;
+}
+
+export default function App() {
+  const [tab, setTab] = useState('hud');
+  const [toast, setToast] = useState(null);
+  const [settings, setSettings] = useState(() => { const s = loadSettings(); applySettings(s); return s; });
+  const [sheet, setSheet] = useState(null); // 'settings' | 'login' | 'quick'
+  const [flashing, setFlashing] = useState(false);
+  const [focusedPin, setFocusedPin] = useState(null);
+  const [peer, setPeer] = useState(null);
+  const [user, setUser] = useState(() => api.getUser());
   const [authRequired, setAuthRequired] = useState(false);
-  // Show sign-in on launch unless signed in or the user chose "continue as guest"
-  const [showOnboarding, setShowOnboarding] = useState(needsOnboarding);
-  const wantsLogin = () => { try { return !api.getUser() && localStorage.getItem('roadbump_guest') !== '1'; } catch { return true; } };
-  // Sign-in is offered after onboarding, never on top of it
-  const [showLogin, setShowLogin] = useState(() => !needsOnboarding() && wantsLogin());
-  const [bgDetection, setBgDetection] = useState(false);
+  const [onboarding, setOnboarding] = useState(needsOnboarding);
+  const [background, setBackground] = useState(false);
+  const toastTimer = useRef(null);
+  const settingsRef = useRef(settings);
+  const isAdmin = user?.role === 'admin';
+
+  const showToast = useCallback(message => {
+    clearTimeout(toastTimer.current); // a new message gets its full time
+    setToast(message);
+    toastTimer.current = setTimeout(() => setToast(null), 3500);
+  }, []);
+  const openMap = useCallback(pin => { if (pin) setFocusedPin({ ...pin }); setTab('map'); }, []);
+  const closeSheet = useCallback(() => setSheet(null), []);
+
+  // Services start after the introduction, so permissions are explained before they are asked
+  useEffect(() => {
+    if (onboarding) return undefined;
+    sensorEngine.init();
+    alerts.start();
+    if (!api.getUser() && !isGuest()) setSheet('login'); // offered once, never on top of the introduction
+    api.getAuthConfig().then(cfg => {
+      if (!cfg?.success) return;
+      setAuthRequired(!!cfg.required);
+      if (!cfg.user && api.getUser()) { api.signOut(); setUser(null); } // the sign-in expired
+      if (cfg.required && !cfg.user) setSheet('login');
+    }).catch(() => {});
+    isBackgroundDetectionRunning().then(on => { setBackground(on); if (on) updateBackgroundSettings(settingsRef.current); });
+    const stops = [
+      syncBackgroundReportKeys(),
+      onBackgroundHazard(h => showToast(t('toast.background', { type: typeName(h.type) }))),
+      pinStore.onEvent(async e => {
+        const { pin } = e, here = location.state;
+        if (!pin || !here.fix) return;
+        const distance = distanceMeters(here.latitude, here.longitude, pin.latitude, pin.longitude);
+        if (distance > NEARBY_M) return; // other neighbourhoods are not this driver's business
+        if (e.type === 'hazard_detected' && !isMyReport(pin.id) && !(await isOwnEvent(e.source, getDeviceId()))) {
+          sensorEngine.playAlertTone(pin.type, pin.severityLevel || 2);
+          setPeer({ pin, distance });
+        } else if (e.type === 'hazard_status_changed' && pin.status === 'verified' && pin.confirmations === 3) {
+          showToast(t('toast.verified', { type: typeName(pin.type) }));
+        }
+      })
+    ];
+    return () => stops.forEach(stop => stop());
+  }, [onboarding, showToast]);
 
   useEffect(() => {
-    isBackgroundDetectionRunning().then(setBgDetection);
-    return onBackgroundHazard((h) => {
-      showToast(`🛰️ Background detection: ${h.type} (${Math.round(h.confidence * 100)}%) reported`);
-    });
+    if (!peer) return undefined;
+    const timer = setTimeout(() => setPeer(null), 12000);
+    return () => clearTimeout(timer);
+  }, [peer]);
+
+  useEffect(() => {
+    let flashTimer;
+    const flash = ms => { setFlashing(true); clearTimeout(flashTimer); flashTimer = setTimeout(() => setFlashing(false), ms); };
+    const on = {
+      'roadbump:autoHazardDetected': e => {
+        showToast(t(e.detail.queued ? 'toast.autoQueued' : 'toast.autoSent', { type: typeName(e.detail.type) }));
+        if (!e.detail.queued && e.detail.pin) pinStore.upsert(e.detail.pin);
+      },
+      // During quiet hours the flash replaces the sound; otherwise only with Night flash on, in the dark
+      'roadbump:flash': async e => {
+        if (e.detail?.reason !== 'quiet-hours' && !settingsRef.current.nightFlash) return;
+        if ((await getLightLevel()).lowLight) flash(1500);
+      },
+      'roadbump:detectionIgnored': e => showToast(e.detail.gpsFix ? t('toast.tooSlow', { kmh: e.detail.gate }) : t('toast.noGpsBump')),
+      'roadbump:quickReport': () => setSheet(s => s || 'quick'),
+      'roadbump:queueFlushed': e => {
+        showToast(e.detail.sent ? t('toast.queueSent', { n: e.detail.sent }) : t('toast.queueRejected', { n: e.detail.rejected }));
+        if (e.detail.sent) pinStore.refresh();
+      },
+      offline: () => showToast(t('toast.offline'))
+    };
+    Object.entries(on).forEach(([name, fn]) => window.addEventListener(name, fn));
+    return () => { clearTimeout(flashTimer); Object.entries(on).forEach(([name, fn]) => window.removeEventListener(name, fn)); };
   }, [showToast]);
 
-  useEffect(() => syncBackgroundReportKeys(), []);
+  useEffect(() => { setErrorScreen(tab); }, [tab]);
 
-  const toggleBackgroundDetection = async () => {
+  const updateSettings = next => {
+    settingsRef.current = next;
+    setSettings(next);
+    saveSettings(next);
+    if (background) updateBackgroundSettings(next);
+  };
+  const toggleFlash = () => {
+    updateSettings({ ...settings, nightFlash: !settings.nightFlash });
+    showToast(t(settings.nightFlash ? 'toast.flashOff' : 'toast.flashOn'));
+  };
+  const toggleBackground = async () => {
     try {
-      if (bgDetection) {
-        await stopBackgroundDetection();
-        setBgDetection(false);
-        showToast('Background detection stopped');
-      } else {
-        await startBackgroundDetection();
-        setBgDetection(true);
-        showToast('🛰️ Background detection on: keeps watching with the screen off (above 10 km/h)');
-      }
+      if (background) await stopBackgroundDetection(); else await startBackgroundDetection(settings);
+      setBackground(!background);
+      showToast(t(background ? 'toast.bgOff' : 'toast.bgOn'));
     } catch (e) {
       showToast(`⚠️ ${e.message || e}`);
     }
   };
 
-  // Ask the server whether sign-in is mandatory (REQUIRE_AUTH=true)
-  useEffect(() => {
-    api.getAuthConfig()
-      .then(cfg => {
-        if (!cfg || !cfg.success) return;
-        setAuthRequired(!!cfg.required);
-        if (!cfg.user && api.getUser()) { api.signOut(); setAuthUser(null); } // token expired / server secret changed
-        if (cfg.required && !cfg.user) setShowLogin(true);
-      })
-      .catch(() => {});
-  }, []);
-
-  const nightFlashActiveRef = useRef(nightFlashActive);
-  nightFlashActiveRef.current = nightFlashActive;
-
-
-  const handleReportToCivic = (ticket) => {
-    setNewCivicTicket(ticket);
-    setActiveTab('civic');
-    showToast('🏛️ Converted to Civic Work Order! Switched to Civic Control Center.');
-  };
-
-  const handleApproveAndNavigateToMap = (pin) => {
-    setFocusedMapPin(pin);
-    setActiveTab('map');
-    const lat = Number(pin?.latitude || 17.440081).toFixed(4);
-    const lng = Number(pin?.longitude || 78.348915).toFixed(4);
-    showToast(`📍 Live Pin placed at exact location: [${lat}°, ${lng}°]!`);
-  };
-
-  useEffect(() => {
-    sensorEngine.init();
-
-    // ⚡ Real-Time Multi-Device Peer Listener (Phone 1 detects -> Phone 2 alerts & maps)
-    const unsubscribeEvents = api.subscribeToEvents(async (event) => {
-      if (event.type === 'hazard_detected' && event.pin && !(await isOwnEvent(event.source, getDeviceId()))) {
-        const pin = event.pin;
-        const impact = event.impact || {};
-
-        // 1. Play alert sound
-        sensorEngine.playAlertTone('pothole');
-
-        // 2. Set active alert card
-        setPeerHazardAlert({
-          pin,
-          impact,
-          timeStr: new Date().toLocaleTimeString()
-        });
-
-      }
-
-      if (event.type === 'hazard_status_changed' && event.pin) {
-        if (event.pin.status === 'verified') showToast(`✅ Community verified a ${event.pin.type} (${event.pin.confirmations} confirmations)`);
-        if (event.pin.status === 'flagged') showToast(`🚩 Community flagged a ${event.pin.type} as disputed`);
-      }
-
-      if (event.type === 'hazard_approved' && event.pin) {
-        showToast(`✅ A ${event.pin.type} was approved by the city`);
-      }
-    });
-
-    const onAutoHazard = (e) => {
-      showToast(`📍 ${e.detail.type || 'Hazard'} reported (${e.detail.severity || 'unrated'}) — others can now confirm it`);
-      if (nightFlashActiveRef.current) {
-        setEmergencyAlertActive(true);
-        setTimeout(() => setEmergencyAlertActive(false), 2000);
-      }
-    };
-    window.addEventListener('roadbump:autoHazardDetected', onAutoHazard);
-
-    // Screen flash: always in quiet hours (sound is muted), otherwise when Night Flash is on
-    const onFlash = async (e) => {
-      const quiet = e.detail?.reason === 'quiet-hours';
-      if (!quiet && !nightFlashActiveRef.current) return;
-      const light = await getLightLevel();
-      if (!light.lowLight) return; // bright screen / daylight: a flash would not be noticed
-      setEmergencyAlertActive(true);
-      setTimeout(() => setEmergencyAlertActive(false), 1500);
-    };
-    window.addEventListener('roadbump:flash', onFlash);
-
-    const onIgnored = (e) => {
-      const d = e.detail || {};
-      showToast(d.gpsFix
-        ? `Bump felt but not reported: ${Math.round(d.speed)} km/h is below the ${d.gate} km/h auto-report speed. Use TAP to report manually.`
-        : 'Bump felt but not reported: waiting for GPS speed. Use TAP to report manually.');
-    };
-    window.addEventListener('roadbump:detectionIgnored', onIgnored);
-
-    const onQueueFlushed = (e) => showToast(e.detail.sent
-      ? `📶 Sent ${e.detail.sent} saved report(s)`
-      : `⚠️ ${e.detail.rejected} saved report(s) were not accepted, for example because the photo was already used`);
-    const onOffline = () => showToast('📴 Offline — new reports will be saved and synced later');
-    window.addEventListener('roadbump:queueFlushed', onQueueFlushed);
-    window.addEventListener('offline', onOffline);
-
-    return () => {
-      window.removeEventListener('roadbump:autoHazardDetected', onAutoHazard);
-      window.removeEventListener('roadbump:flash', onFlash);
-      window.removeEventListener('roadbump:detectionIgnored', onIgnored);
-      window.removeEventListener('roadbump:queueFlushed', onQueueFlushed);
-      window.removeEventListener('offline', onOffline);
-      if (unsubscribeEvents) unsubscribeEvents();
-    };
-  }, [showToast]);
-
-  const updateSettings = (next) => {
-    setSettings(next);
-    saveSettings(next);
-    setNightFlashActive(next.nightFlash);
-  };
-
-  const handleFlashToggle = () => {
-    const next = !nightFlashActive;
-    updateSettings({ ...settings, nightFlash: next });
-    showToast(next ? 'Night flash on: the screen flashes near hazards in the dark' : 'Night flash off');
-  };
-
-  useEffect(() => { setErrorScreen(activeTab); }, [activeTab]);
-  const isAdmin = authUser?.role === 'admin';
-  useEffect(() => { if (activeTab === 'civic' && !isAdmin) setActiveTab('hud'); }, [activeTab, isAdmin]);
-
-  if (showOnboarding) {
-    return (
-      <Onboarding onDone={() => {
-        setShowOnboarding(false);
-        if (wantsLogin()) setShowLogin(true);
-      }} />
-    );
-  }
+  if (onboarding) return <Suspense fallback={null}><Onboarding onDone={() => setOnboarding(false)} /></Suspense>;
 
   return (
-    <div className="flex flex-col min-h-screen bg-[#EEF2F7] text-[#243248] antialiased select-none font-['Poppins']">
-      {/* Top Sticky Tactile Clay Header */}
-      <header className="fixed top-0 w-full z-50 bg-[#EEF2F7]/95 backdrop-blur-xl header-safe pb-1 shadow-[0_4px_16px_rgba(160,175,195,0.25)] border-b border-white/60">
+    <div className="flex flex-col min-h-screen bg-[#EEF2F7] text-[#243248] antialiased select-none">
+      <header className="fixed top-0 w-full z-50 bg-[#EEF2F7] header-safe pb-1 shadow-[0_4px_16px_rgba(160,175,195,0.25)] border-b border-white/60">
         <div className="h-16 px-3 flex items-center justify-between gap-2 max-w-lg mx-auto">
-          {/* Logo & Brand Tag */}
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            <div className="w-12 h-12 rounded-2xl flex items-center justify-center p-1.5 shrink-0 shadow-sm border border-white" style={{ background: 'linear-gradient(45deg, #FBBF24, #F97316)' }}>
-              <span aria-hidden="true" className="material-symbols-outlined text-white text-[22px] font-bold">
-                minor_crash
-              </span>
+            <div className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border border-white" style={{ background: 'linear-gradient(45deg, #FBBF24, #F97316)' }}>
+              <Icon name="minor_crash" className="text-white text-[24px]" />
             </div>
-            <div className="flex flex-col min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[17px] font-extrabold tracking-tight text-[#1E293B] leading-none whitespace-nowrap">
-                  RoadBump
-                </span>
-                <span className="hidden min-[480px]:inline text-[10px] font-bold text-[#FF6F61] px-2 py-0.5 rounded-full bg-white clay-pill tracking-wider uppercase shrink-0">
-                  {activeTab.toUpperCase()}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 mt-1">
-                <span className="relative flex h-2 w-2 shrink-0">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-[#10B981]"></span>
-                </span>
-                <span className="text-[10px] font-semibold text-[#64748B] truncate tracking-wider font-mono">
-                  100Hz • ACTIVE
-                </span>
-              </div>
+            <div className="min-w-0 flex flex-col gap-1">
+              <span className="text-[17px] font-extrabold tracking-tight text-[#1E293B] leading-none whitespace-nowrap">RoadBump</span>
+              <ConnectionBadge key={settings.lang} />
             </div>
           </div>
-
-          {/* Header Action Buttons */}
           <div className="flex items-center gap-1.5 shrink-0">
-            {/* Flash Torch Toggle */}
-            <button
-              aria-label="Toggle Night Flash Mode"
-              className={`w-12 h-12 flex items-center justify-center rounded-2xl clay-pill transition-all active:scale-95 ${
-                nightFlashActive
-                  ? 'bg-amber-400 text-amber-950 font-bold'
-                  : 'bg-[#EEF2F7] text-[#64748B] hover:text-[#3B82F6]'
-              }`}
-              onClick={handleFlashToggle}
-              type="button"
-            >
-              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">
-                {nightFlashActive ? 'flash_on' : 'flash_off'}
-              </span>
+            <button type="button" onClick={toggleFlash} aria-label={t('a11y.flash')} aria-pressed={settings.nightFlash}
+              className={`w-12 h-12 flex items-center justify-center rounded-2xl clay-pill active:scale-95 transition-transform ${settings.nightFlash ? 'bg-amber-400 text-amber-950' : 'bg-[#EEF2F7] text-slate-600'}`}>
+              <Icon name={settings.nightFlash ? 'flash_on' : 'flash_off'} className="text-[20px]" />
             </button>
-
-            {/* Profile Avatar & Tethering Modal Trigger */}
-            <button
-              onClick={() => (authUser ? setShowSettings(true) : setShowLogin(true))}
-              aria-label={authUser ? `Account ${authUser.phoneMasked}` : 'Sign in with phone'}
-              className={`w-12 h-12 rounded-2xl clay-pill flex flex-col items-center justify-center shadow-sm active:scale-95 transition-transform ${authUser ? 'bg-emerald-500 text-white' : 'bg-white text-slate-700'}`}
-              type="button"
-            >
-              <span aria-hidden="true" className="material-symbols-outlined text-[16px] leading-none">{authUser ? 'verified_user' : 'login'}</span>
-              <span className="text-[10px] font-extrabold leading-none mt-0.5 uppercase">{authUser ? t('header.me') : t('header.login')}</span>
+            <button type="button" onClick={() => setSheet(user ? 'settings' : 'login')} aria-label={user ? user.phoneMasked : t('settings.signIn')}
+              className={`w-12 h-12 rounded-2xl clay-pill flex flex-col items-center justify-center active:scale-95 transition-transform ${user ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700'}`}>
+              <Icon name={user ? 'verified_user' : 'login'} className="text-[16px] leading-none" />
+              <span className="text-[10px] font-extrabold leading-none mt-0.5">{t(user ? 'header.me' : 'header.login')}</span>
             </button>
-            <button
-              onClick={() => setShowSettings(true)}
-              aria-label="Settings"
-              className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#3B82F6] to-[#60A5FA] clay-pill flex items-center justify-center shadow-sm text-white active:scale-95 transition-transform"
-              type="button"
-            >
-              <span aria-hidden="true" className="material-symbols-outlined text-white text-[19px]">settings</span>
+            <button type="button" onClick={() => setSheet('settings')} aria-label={t('settings.title')}
+              className="w-12 h-12 rounded-2xl bg-[#2563EB] clay-pill flex items-center justify-center text-white active:scale-95 transition-transform">
+              <Icon name="settings" className="text-[20px]" />
             </button>
           </div>
         </div>
       </header>
 
-      {showLogin && (
-        <LoginSheet
-          required={authRequired}
-          onToast={showToast}
-          onClose={() => {
-            try { localStorage.setItem('roadbump_guest', '1'); } catch { /* ignore */ }
-            setShowLogin(false);
-          }}
-          onSignedIn={(user) => {
-            try { localStorage.removeItem('roadbump_guest'); } catch { /* ignore */ }
-            setAuthUser(user);
-            setShowLogin(false);
-            showToast(`✅ Signed in as ${user.phoneMasked}`);
-          }}
-        />
-      )}
-
-      {/* Screen Container */}
       <main key={settings.lang} className="flex-1 w-full max-w-lg mx-auto">
-        {activeTab === 'hud' && (
-          <HudScreen
-            onToast={showToast}
-            onNavigateMap={(pin) => {
-              if (pin) setFocusedMapPin(pin);
-              setActiveTab('map');
-            }}
-          />
-        )}
-        {activeTab === 'map' && (
-          <MapScreen
-            onEmergencyReport={() => setActiveTab('report')}
-            onToast={showToast}
-            focusedPin={focusedMapPin}
-          />
-        )}
-        {activeTab === 'report' && (
-          <ReportScreen
-            onToast={showToast}
-            onNavigateToCivic={handleReportToCivic}
-            onApproveAndNavigateToMap={handleApproveAndNavigateToMap}
-            onReportSubmitted={() => {}}
-          />
-        )}
-        {activeTab === 'sensor' && <SensorScreen onToast={showToast} />}
-        {activeTab === 'civic' && isAdmin && (
-          <CivicScreen
-            onToast={showToast}
-            onOpenUsbModal={() => setShowSettings(true)}
-            initialTicket={newCivicTicket}
-            onNavigateToMap={handleApproveAndNavigateToMap}
-          />
-        )}
+        <Suspense fallback={null}>
+          {tab === 'hud' && <HudScreen onToast={showToast} onNavigateMap={openMap} onQuickReport={() => setSheet('quick')} />}
+          {tab === 'map' && <MapScreen onToast={showToast} focusedPin={focusedPin} onReport={() => setTab('report')} />}
+          {tab === 'report' && <ReportScreen onToast={showToast} onViewOnMap={openMap} />}
+          {tab === 'sensor' && <SensorScreen onToast={showToast} settings={settings} onSettingsChange={updateSettings} />}
+          {tab === 'civic' && isAdmin && <CivicScreen onToast={showToast} onNavigateToMap={openMap} />}
+        </Suspense>
       </main>
 
-      {/* ⚡ Multi-Phone Live Peer Hazard Alert Notification (Phone 1 -> Phone 2 Sync) */}
-      {peerHazardAlert && (
-        <div className="fixed below-header-safe left-4 right-4 z-50 max-w-md mx-auto animate-bounceIn">
-          <div className="rounded-3xl p-4 bg-gradient-to-br from-red-600 via-orange-600 to-amber-600 text-white shadow-[0_12px_36px_rgba(239,68,68,0.55)] border-2 border-white flex flex-col gap-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center border border-white/40 shadow-inner">
-                  <span aria-hidden="true" className="material-symbols-outlined text-white text-[24px] animate-pulse">
-                    crisis_alert
-                  </span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-[10px] font-extrabold uppercase tracking-widest text-orange-200">
-                    Reported nearby just now
-                  </span>
-                  <h4 className="text-sm font-extrabold tracking-tight leading-tight">
-                    {(peerHazardAlert.pin?.type || 'hazard').replace('-', ' ').toUpperCase()} • {peerHazardAlert.pin?.severity || 'unrated'}
-                  </h4>
-                </div>
-              </div>
-              <button
-                onClick={() => setPeerHazardAlert(null)}
-                className="w-7 h-7 rounded-full bg-black/20 hover:bg-black/30 flex items-center justify-center text-white/80 hover:text-white"
-                type="button"
-                aria-label="Close peer alert"
-              >
-                <span aria-hidden="true" className="material-symbols-outlined text-[16px]">close</span>
-              </button>
+      {peer && (
+        <div role="alert" className="fixed below-header-safe left-4 right-4 z-50 max-w-md mx-auto rounded-3xl p-4 bg-[#C2410C] text-white shadow-xl border-2 border-white flex flex-col gap-3">
+          <div className="flex items-center gap-3">
+            <Icon name="crisis_alert" className="text-[28px]" />
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-bold text-orange-100">{t('peer.title', { d: formatDistance(peer.distance) })}</p>
+              <p className="text-base font-extrabold">{typeName(peer.pin.type)}{peer.pin.severity ? ` • ${t(`sev.${peer.pin.severity}`)}` : ''}</p>
             </div>
-
-            <div className="bg-black/20 backdrop-blur-sm rounded-2xl p-2.5 flex items-center justify-between text-xs font-mono border border-white/20">
-              <div className="flex items-center gap-1.5">
-                <span className="text-orange-200 text-[10px]">IMPACT:</span>
-                <span className="font-bold text-white bg-white/20 px-2 py-0.5 rounded-md">
-                  {peerHazardAlert.impact?.gForce || '—'}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-orange-200 text-[10px]">STATUS:</span>
-                <span className="font-bold text-white bg-white/20 px-2 py-0.5 rounded-md">
-                  {peerHazardAlert.pin?.status || 'unverified'}
-                </span>
-              </div>
-              <span className="text-[10px] text-white/70">
-                {peerHazardAlert.timeStr || 'Live'}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => {
-                  const targetPin = peerHazardAlert.pin;
-                  setPeerHazardAlert(null);
-                  handleApproveAndNavigateToMap(targetPin);
-                }}
-                type="button"
-                className="flex-1 py-2.5 px-3 rounded-2xl bg-white text-orange-600 hover:bg-orange-50 font-extrabold text-xs shadow-md active:scale-95 transition-transform flex items-center justify-center gap-1.5"
-              >
-                <span aria-hidden="true" className="material-symbols-outlined text-[16px]">explore</span>
-                <span>View on map</span>
-              </button>
-              <button
-                onClick={() => setPeerHazardAlert(null)}
-                type="button"
-                className="py-2.5 px-3 rounded-2xl bg-white/20 hover:bg-white/30 text-white font-bold text-xs active:scale-95 transition-transform"
-              >
-                Dismiss
-              </button>
-            </div>
+          </div>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => { openMap(peer.pin); setPeer(null); }} className="flex-1 h-11 rounded-2xl bg-white text-[#C2410C] font-extrabold text-sm">{t('hud.viewMap')}</button>
+            <button type="button" onClick={() => setPeer(null)} className="h-11 px-4 rounded-2xl bg-white/20 font-bold text-sm">{t('peer.dismiss')}</button>
           </div>
         </div>
       )}
-
-      {/* Hazard flash: strobes the whole screen near hazards in the dark / quiet hours */}
-      {emergencyAlertActive && (
-        <div aria-hidden="true" className="fixed inset-0 z-[250] pointer-events-none bg-amber-300 animate-[rbflash_0.25s_steps(2)_infinite]" />
-      )}
-
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div role="status" aria-live="polite" className="fixed below-header-safe left-4 right-4 z-50 max-w-sm mx-auto animate-slideDown">
-          <div className="clay-card rounded-2xl p-3.5 bg-white/95 backdrop-blur-md flex items-center gap-3 shadow-xl border border-white">
-            <div className="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0">
-              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">info</span>
-            </div>
-            <span className="text-xs font-bold text-slate-800 leading-tight">
-              {toastMessage}
-            </span>
-          </div>
+      {flashing && <div aria-hidden="true" className="fixed inset-0 z-[250] pointer-events-none bg-amber-300 animate-[rbflash_0.5s_steps(2)_infinite]" />}
+      {toast && (
+        <div role="status" aria-live="polite" className="fixed below-header-safe left-4 right-4 z-[320] max-w-sm mx-auto rounded-2xl p-3.5 bg-white flex items-center gap-3 shadow-xl border border-slate-100">
+          <span className="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0"><Icon name="info" className="text-[18px]" /></span>
+          <span className="text-xs font-bold text-slate-800 leading-tight">{toast}</span>
         </div>
       )}
 
-      {/* Bottom Clay Navigation Bar (Exact Stitch Prototype Nav) */}
-      <nav aria-label="Main" className="fixed bottom-0 w-full z-50 pb-safe bg-[#EEF2F7]/95 backdrop-blur-xl shadow-[0_-8px_24px_rgba(160,175,195,0.35)] border-t border-white/70">
+      <nav aria-label="Main" className="fixed bottom-0 w-full z-50 pb-safe bg-[#EEF2F7] shadow-[0_-8px_24px_rgba(160,175,195,0.35)] border-t border-white/70">
         <div className="flex items-center justify-around h-16 px-2 max-w-lg mx-auto">
-          {/* HUD */}
-          <button
-            onClick={() => setActiveTab('hud')}
-            aria-current={activeTab === 'hud' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center gap-1 min-w-[58px] h-12 rounded-2xl transition-all active:scale-95 ${
-              activeTab === 'hud'
-                ? 'bg-[#EEF2F7] clay-pill text-[#FF6F61] font-extrabold'
-                : 'text-[#64748B] hover:text-[#1E293B] font-bold'
-            }`}
-            type="button"
-          >
-            <span aria-hidden="true" className="material-symbols-outlined text-[22px]">speed</span>
-            <span className="text-[10px] tracking-tight">{t('nav.hud')}</span>
-          </button>
-
-          {/* Map */}
-          <button
-            onClick={() => setActiveTab('map')}
-            aria-current={activeTab === 'map' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center gap-1 min-w-[58px] h-12 rounded-2xl transition-all active:scale-95 ${
-              activeTab === 'map'
-                ? 'bg-[#EEF2F7] clay-pill text-[#FF6F61] font-extrabold'
-                : 'text-[#64748B] hover:text-[#1E293B] font-bold'
-            }`}
-            type="button"
-          >
-            <span aria-hidden="true" className="material-symbols-outlined text-[22px]">explore</span>
-            <span className="text-[10px] tracking-tight">{t('nav.map')}</span>
-          </button>
-
-          {/* Report */}
-          <button
-            onClick={() => setActiveTab('report')}
-            aria-current={activeTab === 'report' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center gap-1 min-w-[58px] h-12 rounded-2xl transition-all active:scale-95 ${
-              activeTab === 'report'
-                ? 'bg-[#EEF2F7] clay-pill text-[#FF6F61] font-extrabold'
-                : 'text-[#64748B] hover:text-[#1E293B] font-bold'
-            }`}
-            type="button"
-          >
-            <span aria-hidden="true" className="material-symbols-outlined text-[22px]">photo_camera</span>
-            <span className="text-[10px] tracking-tight">{t('nav.report')}</span>
-          </button>
-
-          {/* Sensor */}
-          <button
-            onClick={() => setActiveTab('sensor')}
-            aria-current={activeTab === 'sensor' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center gap-1 min-w-[58px] h-12 rounded-2xl transition-all active:scale-95 ${
-              activeTab === 'sensor'
-                ? 'bg-[#EEF2F7] clay-pill text-[#FF6F61] font-extrabold'
-                : 'text-[#64748B] hover:text-[#1E293B] font-bold'
-            }`}
-            type="button"
-          >
-            <span aria-hidden="true" className="material-symbols-outlined text-[22px]">tune</span>
-            <span className="text-[10px] tracking-tight">{t('nav.sensor')}</span>
-          </button>
-
-          {isAdmin && (
-          <button
-            onClick={() => setActiveTab('civic')}
-            aria-current={activeTab === 'civic' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center gap-1 min-w-[58px] h-12 rounded-2xl transition-all active:scale-95 ${
-              activeTab === 'civic'
-                ? 'bg-[#EEF2F7] clay-pill text-[#FF6F61] font-extrabold'
-                : 'text-[#64748B] hover:text-[#1E293B] font-bold'
-            }`}
-            type="button"
-          >
-            <span aria-hidden="true" className="material-symbols-outlined text-[22px]">policy</span>
-            <span className="text-[10px] tracking-tight">{t('nav.civic')}</span>
-          </button>
-          )}
+          {TABS.filter(([id]) => id !== 'civic' || isAdmin).map(([id, icon]) => (
+            <button key={id} type="button" onClick={() => setTab(id)} aria-current={tab === id ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-1 min-w-[58px] h-12 rounded-2xl active:scale-95 transition-transform ${tab === id ? 'clay-pill text-[#C2410C] font-extrabold' : 'text-slate-600 font-bold'}`}>
+              <Icon name={icon} className="text-[22px]" />
+              <span className="text-[10px] tracking-tight">{t(`nav.${id}`)}</span>
+            </button>
+          ))}
         </div>
       </nav>
 
-      {showSettings && (
-        <SettingsSheet
-          onClose={() => setShowSettings(false)}
-          onToast={showToast}
-          authUser={authUser}
-          onSignIn={() => { setShowSettings(false); setShowLogin(true); }}
-          onSignedOut={() => { setAuthUser(null); if (authRequired) setShowLogin(true); }}
-          settings={settings}
-          onSettingsChange={updateSettings}
-          bgDetection={bgDetection}
-          onToggleBackground={toggleBackgroundDetection}
-        />
-      )}
-
+      <Suspense fallback={null}>
+        {sheet === 'quick' && <QuickReport onClose={closeSheet} onToast={showToast} />}
+        {sheet === 'login' && (
+          <LoginSheet required={authRequired} onToast={showToast} onClose={() => { setGuest(true); closeSheet(); }}
+            onSignedIn={u => { setGuest(false); setUser(u); closeSheet(); showToast(t('toast.signedIn', { phone: u.phoneMasked })); }} />
+        )}
+        {sheet === 'settings' && (
+          <SettingsSheet onClose={closeSheet} onToast={showToast} authUser={user} onSignIn={() => setSheet('login')}
+            onSignedOut={() => { setUser(null); if (tab === 'civic') setTab('hud'); setSheet(authRequired ? 'login' : null); }}
+            settings={settings} onSettingsChange={updateSettings} bgDetection={background} onToggleBackground={toggleBackground} />
+        )}
+      </Suspense>
     </div>
   );
 }

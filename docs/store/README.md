@@ -14,4 +14,4 @@
 | App access | All features work as a guest, except the City console, which needs an `ADMIN_PHONES` account |
 
 The screenshots show the real app with sample hazards on a local test server; the hazards and position are not real.
-Hindi and Telugu texts need a check by a native speaker. The HUD is still partly in English, so those languages leave it out.
+Hindi and Telugu texts need a check by a native speaker. The screenshots show version 1.1; take new ones before publishing 1.2, whose HUD is redesigned and fully translated.

@@ -87,7 +87,7 @@ test('responses never expose private fields', async () => {
   const pin = await newPin({ photoUrl: 'data:image/jpeg;base64,/9j/2Q==', deviceId: 'secret-device' });
   for (const f of PRIVATE_FIELDS) assert.ok(!(f in pin), `create leaked ${f}`);
   assert.equal(pin.hasPhoto, true);
-  await call('POST', `/api/pins/${pin.id}/feedback`, { body: { vote: 'confirm', deviceId: 'secret-device-2' } });
+  await call('POST', `/api/pins/${pin.id}/feedback`, { body: { latitude: pin.latitude, longitude: pin.longitude, vote: 'confirm', deviceId: 'secret-device-2' } });
   const list = await call('GET', '/api/pins');
   assert.ok(!list.text.includes('secret-device'), 'device IDs leaked in list');
   for (const p of list.body.data) for (const f of PRIVATE_FIELDS) assert.ok(!(f in p), `list leaked ${f}`);
@@ -120,14 +120,14 @@ test('reports within 50 m merge only when travelling the same way', async () => 
 
 test('community votes: 3 confirms verify, one vote per device, 2 rejects flag', async () => {
   const pin = await newPin();
-  for (const d of ['a', 'b']) await call('POST', `/api/pins/${pin.id}/feedback`, { body: { vote: 'confirm', deviceId: d } });
-  const dup = await call('POST', `/api/pins/${pin.id}/feedback`, { body: { vote: 'confirm', deviceId: 'a' } });
+  for (const d of ['a', 'b']) await call('POST', `/api/pins/${pin.id}/feedback`, { body: { latitude: pin.latitude, longitude: pin.longitude, vote: 'confirm', deviceId: d } });
+  const dup = await call('POST', `/api/pins/${pin.id}/feedback`, { body: { latitude: pin.latitude, longitude: pin.longitude, vote: 'confirm', deviceId: 'a' } });
   assert.equal(dup.status, 409);
-  const third = await call('POST', `/api/pins/${pin.id}/feedback`, { body: { vote: 'confirm', deviceId: 'c' } });
+  const third = await call('POST', `/api/pins/${pin.id}/feedback`, { body: { latitude: pin.latitude, longitude: pin.longitude, vote: 'confirm', deviceId: 'c' } });
   assert.equal(third.body.data.status, 'verified');
 
   const other = await newPin();
-  for (const d of ['x', 'y']) await call('POST', `/api/pins/${other.id}/feedback`, { body: { vote: 'reject', deviceId: d } });
+  for (const d of ['x', 'y']) await call('POST', `/api/pins/${other.id}/feedback`, { body: { latitude: other.latitude, longitude: other.longitude, vote: 'reject', deviceId: d } });
   const list = (await call('GET', '/api/pins')).body.data;
   assert.equal(list.find(p => p.id === other.id).status, 'flagged');
 });
@@ -281,7 +281,7 @@ test('a signed-in reporter can delete without the key', async () => {
 
 test('a hazard others confirmed stays, without the reporter\'s photo and note', async () => {
   const { data, deleteKey } = await createRaw({ photoUrl: 'data:image/jpeg;base64,/9j/2Q==', description: 'outside my house' });
-  await call('POST', `/api/pins/${data.id}/feedback`, { body: { vote: 'confirm', deviceId: 'other-phone' } });
+  await call('POST', `/api/pins/${data.id}/feedback`, { body: { latitude: data.latitude, longitude: data.longitude, vote: 'confirm', deviceId: 'other-phone' } });
   const r = await call('DELETE', `/api/pins/${data.id}`, { body: { deleteKey } });
   assert.equal(r.body.deleted, false);
   const kept = (await call('GET', '/api/pins')).body.data.find(p => p.id === data.id);
@@ -365,4 +365,85 @@ test('guests can delete their own movement logs and nobody else\'s', async () =>
   assert.deepEqual(await ids(mine), []);
   assert.deepEqual(await ids(mine, auth), []);
   assert.deepEqual(await ids(other), ['o1']);
+});
+
+const vote = (pin, deviceId, v = 'confirm', at = pin) => call('POST', `/api/pins/${pin.id}/feedback`, { body: { vote: v, deviceId, latitude: at.latitude, longitude: at.longitude } });
+
+test('only people near the hazard can vote', async () => {
+  const pin = await createRaw({}, (await sharedUser()).auth).then(r => r.data);
+  assert.equal((await vote(pin, 'v-far', 'confirm', { latitude: pin.latitude + 0.01, longitude: pin.longitude })).body.code, 'too_far');
+  assert.equal((await call('POST', `/api/pins/${pin.id}/feedback`, { body: { vote: 'confirm', deviceId: 'v-none' } })).status, 403);
+  assert.equal((await vote(pin, 'v-near')).status, 200);
+});
+
+test('a faded hazard comes back when someone sees it again and then stays', async () => {
+  const pin = await createRaw({}, (await sharedUser()).auth).then(r => r.data);
+  _testing.agePin(pin.id, 8);
+  await expireStalePins();
+  assert.equal((await call('GET', '/api/pins')).body.data.find(p => p.id === pin.id).status, 'faded');
+  assert.equal((await vote(pin, 'v-again')).body.data.status, 'provisional');
+  await expireStalePins();
+  assert.equal((await call('GET', '/api/pins')).body.data.find(p => p.id === pin.id).status, 'provisional');
+});
+
+test('two people flagging a photo hide it; an admin can restore or remove it', async () => {
+  const { auth } = await sharedUser();
+  const pin = (await createRaw({ photoUrl: 'data:image/jpeg;base64,/9j/2Q==', description: 'rude' }, auth)).data;
+  const flag = d => call('POST', `/api/pins/${pin.id}/flag`, { body: { deviceId: d } });
+  await flag('f1'); await flag('f1');
+  assert.equal((await call('GET', `/api/pins/${pin.id}/photo`)).status, 200, 'one person cannot hide it');
+  assert.equal((await flag('f2')).body.hidden, true);
+  assert.equal((await call('GET', `/api/pins/${pin.id}/photo`)).status, 404);
+  const listed = (await call('GET', '/api/pins')).body.data.find(p => p.id === pin.id);
+  assert.equal(listed.description, ''); assert.equal(listed.hasPhoto, false); assert.equal(listed.flaggers, undefined);
+  assert.equal((await call('PATCH', `/api/pins/${pin.id}/content`, { body: { action: 'keep' } })).status, 401);
+  await call('PATCH', `/api/pins/${pin.id}/content`, { headers: ADMIN, body: { action: 'keep' } });
+  assert.equal((await call('GET', `/api/pins/${pin.id}/photo`)).status, 200);
+  await flag('f3'); await flag('f4');
+  assert.equal((await call('GET', `/api/pins/${pin.id}/photo`)).status, 200, 'a reviewed photo stays');
+  await call('PATCH', `/api/pins/${pin.id}/content`, { headers: ADMIN, body: { action: 'remove' } });
+  assert.equal((await call('GET', `/api/pins/${pin.id}/photo`)).status, 404);
+});
+
+test('reports cannot carry HTML or non-image photos', async () => {
+  const { auth } = await sharedUser();
+  const r = await createRaw({ address: '<img src=x onerror=alert(1)>', source: '<b>' }, auth);
+  assert.ok(!/[<>]/.test(r.data.address + r.data.source));
+  for (const photoUrl of ['https://evil.example/x.jpg', 'data:text/html;base64,PGI+', 'data:image/svg+xml;base64,PHN2Zz4=', { a: 1 }]) {
+    assert.equal((await call('POST', '/api/pins', { headers: auth, body: { type: 'pothole', severity: 'Minor', ...spot(), photoUrl } })).status, 400);
+  }
+});
+
+test('the public PDF report never names the reporter or claims to be official', async () => {
+  const { auth, user } = await sharedUser();
+  const { data } = await createRaw({}, auth);
+  const res = await fetch(`${base}/api/pins/${data.id}/report`);
+  assert.equal(res.headers.get('content-type'), 'application/pdf');
+  assert.ok((await res.arrayBuffer()).byteLength > 800);
+  const { reportPdfBuffer } = require('../services/reportPdf');
+  const src = require('fs').readFileSync(require.resolve('../services/reportPdf'), 'utf8');
+  assert.ok(!/reporterId|GHMC|Municipal Corporation/.test(src));
+  assert.ok((await reportPdfBuffer({ ...data, reporterId: user.sub })).length > 800);
+});
+
+test('a running trip can send only its new points', async () => {
+  const deviceId = 'dev-append-000001', id = 'trip-append';
+  const pts = (a, b) => Array.from({ length: b - a }, (_, i) => ({ t: a + i, lat: 17, lng: 78 }));
+  const get = async () => (await call('GET', `/api/trips/${id}?deviceId=${deviceId}`)).body.data;
+  await call('POST', '/api/trips', { body: { id, deviceId, points: pts(0, 3) } });
+  assert.equal((await call('POST', '/api/trips', { body: { id, deviceId, distanceM: 50, fromIndex: 3, points: pts(3, 5) } })).status, 200);
+  assert.deepEqual((await get()).points.map(p => p.t), [0, 1, 2, 3, 4]);
+  assert.equal((await get()).distanceM, 50);
+  const lost = await call('POST', '/api/trips', { body: { id, deviceId, fromIndex: 9, points: pts(9, 10) } });
+  assert.equal(lost.body.code, 'resend');
+  assert.equal((await get()).points.length, 5);
+});
+
+test('large lists are compressed, the live feed is not', async () => {
+  const list = await fetch(base + '/api/pins', { headers: { 'Accept-Encoding': 'gzip' } });
+  assert.equal(list.headers.get('content-encoding'), 'gzip');
+  const ctl = new AbortController();
+  const feed = await fetch(base + '/api/events', { headers: { 'Accept-Encoding': 'gzip' }, signal: ctl.signal });
+  assert.equal(feed.headers.get('content-encoding'), null);
+  ctl.abort();
 });

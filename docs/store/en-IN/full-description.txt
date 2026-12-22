@@ -1,7 +1,9 @@
 RoadBump warns you about potholes, speed breakers and loose metal plates that other people have reported, before you reach them.
 
 WARNINGS WHILE YOU DRIVE
-• Voice, sound and vibration alerts within 200 metres of a reported hazard
+• Voice, sound and vibration alerts up to 200 metres before a reported hazard, earlier when you drive faster
+• Optional: keeps warning you with the screen off or while you use another app
+• Works from a saved list when you lose the internet
 • Only hazards ahead of you, not the ones you have already passed
 • Quiet hours, when alerts use vibration and flash only
 
@@ -11,8 +13,9 @@ A MAP MADE BY ITS USERS
 • Confirmed hazards are marked verified; unconfirmed ones fade after 7 days
 
 REPORT IN A FEW TAPS
-• Take a photo, choose the type and how bad it is, and send
+• Shake the phone and pick what it is, or take a photo
 • No internet? The report is saved on your phone and sent later
+• Share a ready-made complaint with your road department
 • Sent one by mistake? Delete your own report from the map
 
 AUTOMATIC DETECTION (EXPERIMENTAL)

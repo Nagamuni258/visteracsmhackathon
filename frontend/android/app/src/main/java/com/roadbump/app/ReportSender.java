@@ -3,6 +3,8 @@ package com.roadbump.app;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import org.json.JSONObject;
@@ -27,6 +29,8 @@ final class ReportSender {
     private static final String TAG = "RoadBumpSender";
     private static final String PREFS = "roadbump_report_queue";
     private static final ExecutorService NET = Executors.newSingleThreadExecutor();
+    // Separate, so a slow upload does not hold up the list used for warnings
+    private static final ExecutorService READ = Executors.newSingleThreadExecutor();
 
     private ReportSender() { }
 
@@ -48,6 +52,29 @@ final class ReportSender {
     static void flush(Context context) {
         Context ctx = context.getApplicationContext();
         NET.execute(() -> drain(ctx));
+    }
+
+    interface Body { void received(String body); }
+
+    /** GET from the API, off the main thread, answer delivered on the main thread. Failures are ignored. */
+    static void get(Context context, String path, Body to) {
+        Context ctx = context.getApplicationContext();
+        String apiBase = ctx.getSharedPreferences(HazardDetectionService.PREFS, Context.MODE_PRIVATE).getString("apiBase", "");
+        if (apiBase.isEmpty()) return;
+        READ.execute(() -> {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(apiBase + path).openConnection();
+                c.setConnectTimeout(15_000);
+                c.setReadTimeout(75_000);
+                String body = c.getResponseCode() == 200 ? read(c.getInputStream(), 4_000_000) : null;
+                if (body != null) new Handler(Looper.getMainLooper()).post(() -> to.received(body));
+            } catch (Exception e) {
+                Log.w(TAG, "GET failed: " + e);
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        });
     }
 
     private static void drain(Context ctx) {
@@ -76,7 +103,7 @@ final class ReportSender {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
             int status = c.getResponseCode();
-            String response = status >= 200 && status < 300 ? read(c.getInputStream()) : "";
+            String response = status >= 200 && status < 300 ? read(c.getInputStream(), 65_536) : "";
             ReportQueue.Result result = ReportQueue.judge(status, response);
             Log.i(TAG, "Report answered: HTTP " + status + " " + result);
             String[] k = ReportKeys.parse(response);
@@ -93,11 +120,11 @@ final class ReportSender {
         }
     }
 
-    private static String read(InputStream stream) throws IOException {
+    private static String read(InputStream stream, int max) throws IOException {
         try (InputStream in = stream) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            for (int n; (n = in.read(buf)) > 0 && out.size() < 65_536; ) out.write(buf, 0, n);
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0 && out.size() < max; ) out.write(buf, 0, n);
             return new String(out.toByteArray(), StandardCharsets.UTF_8);
         }
     }

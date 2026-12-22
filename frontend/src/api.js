@@ -1,6 +1,6 @@
 // Dynamically resolve API URL so USB tethering / local network IP works seamlessly on Android
 import { dHashFromDataUrl } from './utils/photoHash';
-import { newReportKey, queueSize, enqueue, judge, flushQueue } from './utils/offlineQueue';
+import { newReportKey, enqueue, judge, flushQueue } from './utils/offlineQueue';
 import { rememberReports, forgetReport, reportKey } from './utils/myReports';
 
 export const DEFAULT_LAN_IP = '172.16.2.161';
@@ -148,14 +148,7 @@ export const api = {
     const res = await fetch(`${getApiBase()}/trips`, { method: 'DELETE', headers: jsonHeaders(), body: JSON.stringify({ deviceId: getDeviceId() }) });
     return await res.json();
   },
-  getTrips: async () => {
-    const res = await fetch(`${getApiBase()}/trips?deviceId=${encodeURIComponent(getDeviceId())}`, { headers: jsonHeaders() });
-    return await res.json();
-  },
   signOut: () => setAuth(null),
-  getOfflineQueueSize: () => queueSize(),
-  flushOfflineQueue,
-  
   setCustomHost: (host) => {
     if (host) {
       localStorage.setItem('roadbump_api_host', host);
@@ -164,39 +157,13 @@ export const api = {
     }
   },
 
-  // Health
-  checkHealth: async () => {
-    try {
-      const res = await fetch(`${getApiBase()}/health`);
-      return await res.json();
-    } catch (e) {
-      console.warn('API Health failed:', e);
-      return { status: 'offline' };
-    }
-  },
-
-  // Network Info
-  getNetworkInfo: async () => {
-    try {
-      const res = await fetch(`${getApiBase()}/network-info`);
-      return await res.json();
-    } catch (e) {
-      console.warn('Network info failed:', e);
-      return null;
-    }
-  },
-
-  // Hazard Pins
+  // Throws when the server cannot be reached: callers must not mistake that for "no hazards"
   getPins: async (filters = {}) => {
-    try {
-      const query = new URLSearchParams(filters).toString();
-      const res = await fetch(`${getApiBase()}/pins${query ? `?${query}` : ''}`);
-      const data = await res.json();
-      return data.data || [];
-    } catch (e) {
-      console.warn('Fetch pins failed, using fallback:', e);
-      return [];
-    }
+    const query = new URLSearchParams(filters).toString();
+    const res = await fetch(`${getApiBase()}/pins${query ? `?${query}` : ''}`, { headers: jsonHeaders() });
+    const body = await res.json();
+    if (!body.success) throw new Error(body.message || `Server error ${res.status}`);
+    return body.data;
   },
 
   // Sends the report; if the network or the server is down it is queued and retried automatically
@@ -242,34 +209,37 @@ export const api = {
     return out;
   },
 
-  submitFeedback: async (id, vote) => {
+  // Votes count only near the hazard; the position is checked, not stored
+  submitFeedback: async (id, vote, position) => {
     const res = await fetch(`${getApiBase()}/pins/${id}/feedback`, {
       method: 'POST',
       headers: jsonHeaders(),
-      body: JSON.stringify({ vote, deviceId: getDeviceId() })
+      body: JSON.stringify({ vote, deviceId: getDeviceId(), latitude: position?.latitude, longitude: position?.longitude })
     });
     return await res.json();
   },
 
+  // Report an offensive or private photo/note
+  flagContent: async (id) => {
+    const res = await fetch(`${getApiBase()}/pins/${id}/flag`, {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ deviceId: getDeviceId() })
+    });
+    return await res.json();
+  },
+  // Admin: keep | remove
+  reviewContent: async (id, action) => {
+    const res = await fetch(`${getApiBase()}/pins/${id}/content`, {
+      method: 'PATCH', headers: jsonHeaders(), body: JSON.stringify({ action })
+    });
+    return await res.json();
+  },
+
+  getPhotoBlob: async (id) => {
+    const res = await fetch(`${getApiBase()}/pins/${id}/photo`, { headers: jsonHeaders() });
+    return res.ok ? res.blob() : null;
+  },
   getPhotoUrl: (id) => `${getApiBase()}/pins/${id}/photo`,
   getReportPdfUrl: (id) => `${getApiBase()}/pins/${id}/report`,
-  getExportCsvUrl: () => `${getApiBase()}/export/csv`,
-
-  // Hyderabad Location API
-  getHyderabadLocation: async () => {
-    try {
-      const res = await fetch(`${getApiBase()}/location/hyderabad`);
-      return await res.json();
-    } catch (e) {
-      console.warn('Failed to load Hyderabad location config, using client fallback:', e);
-      return {
-        success: true,
-        city: 'Hyderabad',
-        authority: 'GHMC (Greater Hyderabad Municipal Corporation)',
-        defaultCoords: { latitude: 17.440081, longitude: 78.348915 }
-      };
-    }
-  },
 
   aiAnalyzePin: async (id) => {
     const res = await fetch(`${getApiBase()}/pins/${id}/ai-analyze`, { method: 'POST', headers: jsonHeaders() });
@@ -291,140 +261,27 @@ export const api = {
     return await res.blob();
   },
 
-  sendNotification: async (payload) => {
-    const res = await fetch(`${getApiBase()}/notify`, {
-      method: 'POST',
-      headers: jsonHeaders(),
-      body: JSON.stringify(payload)
-    });
+  syncToGoogleSheets: async (id) => {
+    const res = await fetch(`${getApiBase()}/pins/${id}/google-sheets`, { method: 'POST', headers: jsonHeaders(), body: '{}' });
     return await res.json();
   },
 
-  // Google Sheets Integration
-  syncToGoogleSheets: async (id, webhookUrl) => {
-    try {
-      const res = await fetch(`${getApiBase()}/pins/${id}/google-sheets`, {
-        method: 'POST',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ webhookUrl })
+  // Live feed of new, changed and deleted hazards. pinStore handles reconnecting.
+  openEvents: ({ onOpen, onEvent, onError }) => {
+    if (typeof EventSource === 'undefined') return () => {};
+    const source = new EventSource(`${getApiBase()}/events`);
+    source.onopen = onOpen;
+    source.onerror = onError;
+    for (const type of ['hazard_detected', 'hazard_status_changed', 'hazard_approved', 'hazard_deleted']) {
+      source.addEventListener(type, e => {
+        try { onEvent({ ...JSON.parse(e.data), type }); } catch { /* malformed event */ }
       });
-      return await res.json();
-    } catch (e) {
-      console.warn('Google Sheets sync failed:', e);
-      return { success: false, error: e.message };
     }
-  },
-
-  getGoogleSheetsRecords: async () => {
-    try {
-      const res = await fetch(`${getApiBase()}/google-sheets/records`, { headers: jsonHeaders() });
-      return await res.json();
-    } catch (e) {
-      console.warn('Fetch Google Sheets records failed:', e);
-      return { success: false, records: [] };
-    }
-  },
-
-  getGoogleSheetsTemplate: async () => {
-    try {
-      const res = await fetch(`${getApiBase()}/google-sheets/template`, { headers: jsonHeaders() });
-      return await res.json();
-    } catch (e) {
-      console.warn('Fetch Google Sheets template failed:', e);
-      return null;
-    }
-  },
-
-  // Real-Time Multi-Device SSE Event Stream
-  subscribeToEvents: (onEvent) => {
-    if (typeof window === 'undefined' || !window.EventSource) return () => {};
-
-    let eventSource = null;
-    let pollInterval = null;
-    let reconnectTimeout = null;
-    let isClosed = false;
-
-    const connectSSE = () => {
-      if (isClosed) return;
-      try {
-        const streamUrl = `${getApiBase()}/events`;
-        eventSource = new EventSource(streamUrl);
-
-        eventSource.addEventListener('hazard_detected', (e) => {
-          if (isClosed) return;
-          try {
-            const data = JSON.parse(e.data);
-            if (onEvent) onEvent({ type: 'hazard_detected', ...data });
-          } catch (_) {}
-        });
-
-        eventSource.addEventListener('hazard_status_changed', (e) => {
-          if (isClosed) return;
-          try {
-            const data = JSON.parse(e.data);
-            if (onEvent) onEvent({ type: 'hazard_status_changed', ...data });
-          } catch (_) {}
-        });
-
-        eventSource.addEventListener('hazard_deleted', (e) => {
-          if (isClosed) return;
-          try {
-            const data = JSON.parse(e.data);
-            if (onEvent) onEvent({ type: 'hazard_deleted', ...data });
-          } catch (_) {}
-        });
-
-        eventSource.addEventListener('hazard_approved', (e) => {
-          if (isClosed) return;
-          try {
-            const data = JSON.parse(e.data);
-            if (onEvent) onEvent({ type: 'hazard_approved', ...data });
-          } catch (_) {}
-        });
-
-        eventSource.onerror = () => {
-          if (isClosed) return;
-          try { eventSource.close(); } catch (_) {}
-          // Fast-poll fallback if SSE stream disconnects
-          if (!pollInterval && !isClosed) {
-            pollInterval = setInterval(async () => {
-              if (isClosed) return;
-              try {
-                const pins = await api.getPins();
-                if (onEvent) onEvent({ type: 'pins_polled', pins });
-              } catch (_) {}
-            }, 3000);
-          }
-          if (!isClosed) {
-            reconnectTimeout = setTimeout(connectSSE, 6000);
-          }
-        };
-      } catch (err) {
-        if (!isClosed && !pollInterval) {
-          pollInterval = setInterval(async () => {
-            if (isClosed) return;
-            try {
-              const pins = await api.getPins();
-              if (onEvent) onEvent({ type: 'pins_polled', pins });
-            } catch (_) {}
-          }, 3000);
-        }
-      }
-    };
-
-    connectSSE();
-
-    return () => {
-      isClosed = true;
-      if (reconnectTimeout) clearTimeout(reconnectTimeout);
-      if (eventSource) {
-        try { eventSource.close(); } catch (_) {}
-      }
-      if (pollInterval) clearInterval(pollInterval);
-    };
+    return () => source.close();
   }
 };
 
+// Shown on the map until the first position arrives
 export const HYD_DEFAULT_COORDS = {
   latitude: 17.440081,
   longitude: 78.348915,

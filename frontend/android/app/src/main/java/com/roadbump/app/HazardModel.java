@@ -45,6 +45,10 @@ public class HazardModel {
             while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
             text = out.toString(StandardCharsets.UTF_8.name());
         }
+        return parse(text);
+    }
+
+    static HazardModel parse(String text) throws Exception {
         JSONObject json = new JSONObject(text);
         HazardModel model = new HazardModel(json);
         JSONObject st = json.optJSONObject("selfTest");

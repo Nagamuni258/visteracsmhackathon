@@ -2,22 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import { checkPermissions, requestPermissions, openAppSettings, isNative } from '../utils/nativeBridge';
 import { t } from '../i18n';
-
-const KEY = 'roadbump_onboarding';
-const VERSION = 1;
-
-export function needsOnboarding() {
-  try {
-    const v = JSON.parse(localStorage.getItem(KEY) || 'null');
-    return !v || v.version < VERSION || !v.consentAt;
-  } catch {
-    return true;
-  }
-}
-
-export function resetOnboarding() {
-  try { localStorage.removeItem(KEY); } catch { /* ignore */ }
-}
+import { finishOnboarding } from './onboardingState';
 
 const granted = s => s === 'granted';
 const blocked = s => s === 'denied';
@@ -72,7 +57,7 @@ export default function Onboarding({ onDone }) {
   const ask = async list => setPerms(await requestPermissions(list));
 
   const finish = () => {
-    try { localStorage.setItem(KEY, JSON.stringify({ version: VERSION, consentAt: new Date().toISOString() })); } catch { /* ignore */ }
+    finishOnboarding();
     onDone();
   };
 

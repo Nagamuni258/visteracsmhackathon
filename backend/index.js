@@ -2,7 +2,8 @@ const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
-const PDFDocument = require('pdfkit');
+const compression = require('compression');
+const { writeReportPdf, reportPdfBuffer } = require('./services/reportPdf');
 const { MongoClient, ObjectId } = require('mongodb');
 const cron = require('node-cron');
 const { uploadPDFToGovernment } = require('./services/governmentUploadService');
@@ -38,6 +39,9 @@ app.use(cors({
     return cb(null, false);
   }
 }));
+
+// Lists of hazards shrink to about a fifth. The live event stream must not be buffered.
+app.use(compression({ filter: (req, res) => !String(res.getHeader('Content-Type') || '').includes('event-stream') && compression.filter(req, res) }));
 
 function sendError(res, error) {
   console.error('❌', error);
@@ -131,7 +135,8 @@ function cleanTrip(body, user) {
     maxSpeedKmh: num(body.maxSpeedKmh),
     detections: num(body.detections),
     hazardsPassed: Array.isArray(body.hazardsPassed) ? body.hazardsPassed.slice(0, 500).map(String) : [],
-    pointCount: points.length,
+    // The route may have been longer than what is stored; the next piece continues from here
+    pointCount: Number.isInteger(body.pointCount) ? Math.min(Math.max(body.pointCount, points.length), 1e6) : points.length,
     points: points
       .filter(p => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)))
       .map(p => ({ t: num(p.t), lat: num(p.lat), lng: num(p.lng), speedKmh: p.speedKmh == null ? null : num(p.speedKmh), heading: p.heading == null ? null : num(p.heading), acc: num(p.acc) })),
@@ -139,9 +144,26 @@ function cleanTrip(body, user) {
   };
 }
 
-app.post('/api/trips', limiter(10, 30, 'Too many uploads. Try again later.', true), async (req, res) => {
+app.post('/api/trips', limiter(10, 60, 'Too many uploads. Try again later.', true), async (req, res) => {
   try {
     const trip = cleanTrip(req.body || {}, req.user);
+    // A running trip sends only the points added since `fromIndex`, not the whole route again
+    const fromIndex = Number.isInteger(req.body && req.body.fromIndex) ? req.body.fromIndex : 0;
+    if (fromIndex > 0) {
+      const { points, pointCount, tripId, deviceId, ...summary } = trip;
+      const total = fromIndex + points.length;
+      const key = { tripId, deviceId, pointCount: fromIndex };
+      let matched;
+      if (tripsCollection) {
+        matched = (await tripsCollection.updateOne(key, { $set: { ...summary, pointCount: total }, $push: { points: { $each: points, $slice: -MAX_TRIP_POINTS } } })).matchedCount;
+      } else {
+        const found = memoryTrips.find(t => t.tripId === tripId && t.deviceId === deviceId && t.pointCount === fromIndex);
+        if (found) Object.assign(found, summary, { pointCount: total, points: [...found.points, ...points].slice(-MAX_TRIP_POINTS) });
+        matched = found ? 1 : 0;
+      }
+      if (!matched) return res.status(409).json({ success: false, code: 'resend', message: 'Send the whole trip again' });
+      return res.json({ success: true, data: { tripId, pointCount: total } });
+    }
     if (tripsCollection) {
       await tripsCollection.updateOne({ tripId: trip.tripId, deviceId: trip.deviceId }, { $set: trip }, { upsert: true });
     } else {
@@ -359,6 +381,7 @@ async function connectToMongo() {
     await hazardsCollection.createIndex({ status: 1 });
     await hazardsCollection.createIndex({ createdAt: -1 });
     await hazardsCollection.createIndex({ deleteKeyHash: 1 });
+    await hazardsCollection.createIndex({ photoHash: 1 });
     // Start cron job for auto-expiring unverified pins after 7 days
     startExpirationCron();
   } catch (err) {
@@ -456,13 +479,18 @@ async function expireStalePins() {
   try {
     if (hazardsCollection) {
       const result = await hazardsCollection.updateMany(
-        { status: { $in: UNVERIFIED_STATES }, createdAt: { $lt: cutoff.toISOString() } },
+        {
+          status: { $in: UNVERIFIED_STATES },
+          createdAt: { $lt: cutoff.toISOString() },
+          // a recent "still there" vote keeps it (missing field also matches)
+          lastConfirmedAt: { $not: { $gte: cutoff.toISOString() } }
+        },
         { $set: { status: 'faded', updatedAt: now } }
       );
       expiredCount = result.modifiedCount;
     } else {
       pins = pins.map(pin => {
-        if (UNVERIFIED_STATES.includes(pin.status) && new Date(pin.createdAt) < cutoff) {
+        if (UNVERIFIED_STATES.includes(pin.status) && new Date(pin.createdAt) < cutoff && !(new Date(pin.lastConfirmedAt || 0) >= cutoff)) {
           expiredCount += 1;
           return { ...pin, status: 'faded', updatedAt: now };
         }
@@ -498,6 +526,9 @@ function distanceMeters(lat1, lng1, lat2, lng2) {
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
+// Photos are up to a few hundred KB each: never load them just to compare or count
+const NO_PHOTO = { photoUrl: 0 };
+
 const DUPLICATE_RADIUS_M = 50;
 function headingDiff(a, b) {
   return Math.abs(((a - b) % 360 + 540) % 360 - 180);
@@ -515,7 +546,7 @@ async function findNearbyDuplicate(type, lat, lng, heading = null) {
       type,
       latitude: { $gte: lat - d, $lte: lat + d },
       longitude: { $gte: lng - d, $lte: lng + d }
-    }).toArray();
+    }, { projection: NO_PHOTO }).toArray();
     return candidates.find(live) || null;
   }
   return pins.find(live) || null;
@@ -555,8 +586,7 @@ app.get('/api/health', (req, res) => {
     status: 'ok',
     message: 'RoadBump API is running',
     mongoConnected: !!hazardsCollection,
-    defaultCity: 'Hyderabad',
-    totalPins: pins.length
+    defaultCity: 'Hyderabad'
   });
 });
 
@@ -611,27 +641,35 @@ function toPinDoc(doc) {
 
 // What any client may see about a pin. Voter device IDs and reporter IDs are private;
 // photos are served separately from /api/pins/:id/photo so lists stay small.
+// A stored pin ready for publicPin(), without loading its photo
+async function publicDoc(_id) {
+  const [doc] = await hazardsCollection.aggregate([{ $match: { _id } }, { $set: { hasPhoto: { $gt: ['$photoUrl', ''] } } }, { $unset: 'photoUrl' }]).toArray();
+  return toPinDoc(doc);
+}
+
 function publicPin(pin, { includePhoto = false } = {}) {
   if (!pin) return null;
-  const { voters, reporterId, approvedBy, civicUpdatedBy, photoHash, deleteKeyHash, ...rest } = pin;
-  const hasPhoto = typeof rest.photoUrl === 'string' && rest.photoUrl.length > 0;
+  const { voters, flaggers, reporterId, approvedBy, civicUpdatedBy, photoHash, deleteKeyHash, ...rest } = pin;
+  const stored = rest.hasPhoto === true || (typeof rest.photoUrl === 'string' && rest.photoUrl.length > 0);
+  const hasPhoto = stored && !rest.contentHidden;
+  if (rest.contentHidden) rest.description = '';
   if (!includePhoto) delete rest.photoUrl;
   return { ...rest, hasPhoto };
 }
 
 // Helper to safely find a document by MongoDB _id or string id or demo fallback
-async function findHazardDoc(id) {
+async function findHazardDoc(id, projection) {
   if (!hazardsCollection) return pins.find(p => p.id === id) || null; // in-memory mode
   let doc = null;
   if (id && ObjectId.isValid(id)) {
     try {
-      doc = await hazardsCollection.findOne({ _id: new ObjectId(id) });
+      doc = await hazardsCollection.findOne({ _id: new ObjectId(id) }, { projection });
     } catch (e) {
       // ignore
     }
   }
   if (!doc && typeof id === 'string' && id.length <= 64) {
-    doc = await hazardsCollection.findOne({ id });
+    doc = await hazardsCollection.findOne({ id }, { projection });
   }
   return doc;
 }
@@ -659,7 +697,14 @@ app.get('/api/pins', async (req, res) => {
 
     let results;
     if (hazardsCollection) {
-      results = (await hazardsCollection.find(filter).sort({ createdAt: -1 }).limit(limit).toArray()).map(toPinDoc);
+      results = (await hazardsCollection.aggregate([
+        { $match: filter },
+        { $sort: { createdAt: -1 } },
+        { $limit: limit },
+        // MongoDB says whether there is a photo; the photo itself stays in the database
+        { $set: { hasPhoto: { $gt: ['$photoUrl', ''] } } },
+        { $unset: ['photoUrl', 'photoHash', 'voters', 'flaggers', 'deleteKeyHash'] }
+      ]).toArray()).map(toPinDoc);
     } else {
       results = pins.filter(p => Object.entries(filter).every(([k, v]) =>
         typeof v === 'object' ? p[k] >= v.$gte && p[k] <= v.$lte : p[k] === v))
@@ -676,13 +721,15 @@ app.get('/api/pins', async (req, res) => {
 // Photo for one pin (decoded from the stored data URL)
 app.get('/api/pins/:id/photo', async (req, res) => {
   try {
-    const doc = hazardsCollection ? await findHazardDoc(req.params.id) : pins.find(p => p.id === req.params.id);
-    const url = doc && doc.photoUrl;
+    const doc = await findHazardDoc(req.params.id);
+    const isAdmin = req.user && req.user.role === 'admin';
+    const url = doc && (!doc.contentHidden || isAdmin) ? doc.photoUrl : null;
     if (!url) return res.status(404).json({ success: false, message: 'No photo' });
     const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(url);
-    if (!m) return res.redirect(url);
+    if (!m) return res.status(404).json({ success: false, message: 'No photo' });
     res.set('Content-Type', m[1]);
-    res.set('Cache-Control', 'public, max-age=86400');
+    // Short enough that a deleted or hidden photo disappears soon
+    res.set('Cache-Control', doc.contentHidden ? 'no-store' : 'public, max-age=3600');
     res.send(Buffer.from(m[2], 'base64'));
   } catch (error) {
     sendError(res, error);
@@ -706,7 +753,7 @@ function ownsPin(pin, req) {
 app.delete('/api/pins/:id', limiter(10, 60, 'Too many deletions in a short time. Try again later.', true), async (req, res) => {
   try {
     const { id } = req.params;
-    const pin = await findHazardDoc(id);
+    const pin = await findHazardDoc(id, NO_PHOTO);
     if (!pin) return res.status(404).json({ success: false, code: 'not_found', message: 'This report no longer exists' });
     if (!ownsPin(pin, req)) return res.status(403).json({ success: false, code: 'not_owner', message: 'Only the person who sent this report can delete it' });
 
@@ -726,7 +773,7 @@ app.delete('/api/pins/:id', limiter(10, 60, 'Too many deletions in a short time.
       deleted = r.deletedCount === 1;
       if (!deleted) {
         await hazardsCollection.updateOne({ _id: pin._id }, { $set: wipe });
-        kept = toPinDoc(await hazardsCollection.findOne({ _id: pin._id }));
+        kept = await publicDoc(pin._id);
       }
     } else {
       deleted = [...UNVERIFIED_STATES, 'faded', 'flagged'].includes(pin.status) && pin.confirmations <= 1 && pin.reportCount <= 1;
@@ -756,7 +803,6 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
       source = 'camera_citizen',
       photoUrl = null,
       imageUrl = null,
-      reporterId = 'anonymous',
       description = '',
       address = '',
       depthCm = null,
@@ -774,6 +820,12 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
 
     const latFloat = parseFloat(latitude);
     const lngFloat = parseFloat(longitude);
+    const rawPhoto = photoUrl || imageUrl || null;
+    if (rawPhoto !== null && (typeof rawPhoto !== 'string' || !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(rawPhoto))) {
+      return res.status(400).json({ success: false, message: 'The photo must be a JPEG, PNG or WebP image' });
+    }
+    // Plain text only: the address is shown on map labels
+    const plain = (v, n) => String(v ?? '').replace(/[<>]/g, '').slice(0, n);
     const photoHash = typeof req.body.photoHash === 'string' && /^[0-9a-f]{16}$/.test(req.body.photoHash) ? req.body.photoHash : null;
     const heading = Number.isFinite(parseFloat(req.body.heading)) ? ((parseFloat(req.body.heading) % 360) + 360) % 360 : null;
 
@@ -791,7 +843,7 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
     // Reject a photo that was already used for another report (spam / re-upload)
     if (photoHash) {
       const all = hazardsCollection
-        ? await hazardsCollection.find({ photoHash: { $exists: true, $ne: null } }, { projection: { photoHash: 1, type: 1 } }).toArray()
+        ? await hazardsCollection.find({ photoHash: { $gt: '' } }, { projection: { photoHash: 1 } }).toArray()
         : pins.filter(p => p.photoHash);
       const match = all.find(p => hammingHex(p.photoHash, photoHash) <= PHOTO_HASH_MAX_DISTANCE);
       if (match) {
@@ -812,7 +864,7 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
         let mergedPin;
         if (hazardsCollection) {
           await hazardsCollection.updateOne({ _id: dup._id }, { $inc: { reportCount: 1 }, $set: { updatedAt: now } });
-          mergedPin = toPinDoc(await hazardsCollection.findOne({ _id: dup._id }));
+          mergedPin = await publicDoc(dup._id);
         } else {
           dup.reportCount = (dup.reportCount || 1) + 1;
           dup.updatedAt = now;
@@ -823,7 +875,7 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
       }
     }
 
-    const resolvedAddress = String(address || '').slice(0, 200) || `${latFloat.toFixed(5)}, ${lngFloat.toFixed(5)}`;
+    const resolvedAddress = plain(address, 200) || `${latFloat.toFixed(5)}, ${lngFloat.toFixed(5)}`;
 
     const deleteKey = clientKey || crypto.randomBytes(24).toString('hex');
     const newPin = {
@@ -833,14 +885,14 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
       latitude: latFloat,
       longitude: lngFloat,
       speed: parseFloat(speed) || 0,
-      source,
-      photoUrl: photoUrl || imageUrl || null,
-      description: String(description || '').slice(0, 500),
+      source: plain(source, 32),
+      photoUrl: rawPhoto,
+      description: plain(description, 500),
       address: resolvedAddress,
       depthCm: Number.isFinite(parseFloat(depthCm)) ? parseFloat(depthCm) : null,
       civicStatus: 'pending',
-      ward: ward ? String(ward).slice(0, 100) : null,
-      reporterId: req.user ? req.user.sub : reporterId,
+      ward: ward ? plain(ward, 100) : null,
+      reporterId: req.user ? req.user.sub : 'anonymous',
       reporterVerified: !!req.user,
       photoHash,
       deleteKeyHash: hashDeleteKey(deleteKey),
@@ -908,7 +960,7 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
 
     // Auto-sync to Google Sheets in background
     if (process.env.GOOGLE_SHEETS_AUTO_UPLOAD_ENABLED !== 'false') {
-      uploadReportToGoogleSheets(null, savedPin, {
+      uploadReportToGoogleSheets(null, reportMetadata(savedPin), {
         enabled: true,
         webhookUrl: process.env.GOOGLE_SHEETS_WEBHOOK_URL || '',
         spreadsheetId: process.env.GOOGLE_SPREADSHEET_ID || ''
@@ -925,6 +977,28 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
 // 3. ADMIN APPROVAL LOOP
 // ==========================================
 
+// Optional: once the city approves a hazard, send its PDF to the municipal API
+async function sendToMunicipality(id) {
+  if (process.env.GOVERNMENT_API_AUTO_UPLOAD_ENABLED !== 'true' || !process.env.GOVERNMENT_API_URL || !process.env.GOVERNMENT_API_KEY) return;
+  try {
+    const pin = toPinDoc(await findHazardDoc(id));
+    const out = await uploadPDFToGovernment(await reportPdfBuffer(pin), reportMetadata(pin), {
+      enabled: true, apiUrl: process.env.GOVERNMENT_API_URL, apiKey: process.env.GOVERNMENT_API_KEY
+    });
+    if (!out.success) console.warn(`⚠️ Municipal upload failed for ${id}:`, out.reason || out.error);
+  } catch (err) {
+    console.warn(`⚠️ Municipal upload failed for ${id}:`, err.message);
+  }
+}
+
+// What leaves for outside services: never who reported it
+const reportMetadata = pin => ({
+  pinId: String(pin.id || pin._id), timestamp: pin.createdAt, location: { latitude: pin.latitude, longitude: pin.longitude },
+  hazardType: pin.type, severity: pin.severity, severityLevel: pin.severityLevel, status: pin.status,
+  confirmations: pin.confirmations, rejections: pin.rejections, speed: pin.speed, source: pin.source,
+  address: pin.address, depthCm: pin.depthCm, civicStatus: pin.civicStatus, ward: pin.ward
+});
+
 // PATCH /api/pins/:id/approve - Admin approves provisional pin
 app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
   try {
@@ -933,7 +1007,7 @@ app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
     let updatedPin;
 
     if (hazardsCollection) {
-      const doc = await findHazardDoc(id);
+      const doc = await findHazardDoc(id, NO_PHOTO);
       if (!doc) {
         return res.status(404).json({ success: false, message: 'Pin not found' });
       }
@@ -949,8 +1023,7 @@ app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
           }
         }
       );
-      const updatedDoc = await hazardsCollection.findOne({ _id: doc._id });
-      updatedPin = toPinDoc(updatedDoc);
+      updatedPin = await publicDoc(doc._id);
     } else {
       const index = pins.findIndex(p => p.id === id);
       if (index === -1) return res.status(404).json({ success: false, message: 'Pin not found' });
@@ -985,6 +1058,7 @@ app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
 
     // ⚡ Real-Time Multi-Device Broadcast
     broadcastEvent('hazard_approved', { pin: updatedPin });
+    sendToMunicipality(id);
 
     res.json({ success: true, message: 'Pin approved and broadcasted', data: publicPin(updatedPin) });
   } catch (error) {
@@ -997,78 +1071,114 @@ app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
 // ==========================================
 
 // POST /api/pins/:id/feedback - Cast positive or negative confirmation vote
+const VOTE_RADIUS_M = 500;
+const VOTABLE = [...UNVERIFIED_STATES, 'verified', 'approved', 'flagged', 'faded'];
+
+// Plan rules: 3 confirmations -> verified, 2 rejections -> flagged. A faded hazard that
+// somebody sees again comes back. Repaired hazards are the city's decision, not a vote's.
+function statusAfterVote(pin, confirmations, rejections) {
+  if (rejections >= 2 && rejections >= confirmations - 1) return 'flagged';
+  if (confirmations >= 3) return 'verified';
+  return pin.status === 'faded' && confirmations > (pin.confirmations || 0) ? 'provisional' : pin.status;
+}
+
 app.post('/api/pins/:id/feedback', voteLimit, otpAuth.requireUserIfEnabled, async (req, res) => {
   try {
     const { id } = req.params;
-    const { vote } = req.body; // 'confirm' (thumbs up) or 'reject' (thumbs down)
-    const deviceId = req.user ? req.user.sub : req.body.deviceId; // one vote per person when signed in
-
+    const { vote } = req.body || {}; // 'confirm' or 'reject'
+    const voter = req.user ? req.user.sub : (typeof req.body?.deviceId === 'string' ? req.body.deviceId.slice(0, 64) : null);
     if (!['confirm', 'reject'].includes(vote)) {
       return res.status(400).json({ success: false, message: 'Vote must be "confirm" or "reject"' });
     }
+    if (!voter) return res.status(400).json({ success: false, message: 'deviceId is required' });
 
-    let updateObj = {};
-    if (vote === 'confirm') {
-      updateObj.$inc = { confirmations: 1 };
-    } else {
-      updateObj.$inc = { rejections: 1 };
+    // Two people can vote at the same moment: apply the vote only if nothing changed since it was read
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const pin = await findHazardDoc(id, NO_PHOTO);
+      if (!pin) return res.status(404).json({ success: false, message: 'Pin not found' });
+      const lat = Number(req.body.latitude), lng = Number(req.body.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || distanceMeters(lat, lng, pin.latitude, pin.longitude) > VOTE_RADIUS_M) {
+        return res.status(403).json({ success: false, code: 'too_far', message: `You can vote only within ${VOTE_RADIUS_M} m of the hazard` });
+      }
+      if ((pin.voters || []).includes(voter)) return res.status(409).json({ success: false, code: 'already_voted', message: 'You already voted on this hazard' });
+      if (!VOTABLE.includes(pin.status)) return res.status(409).json({ success: false, message: 'This hazard is closed' });
+
+      const now = new Date().toISOString();
+      const confirmations = (pin.confirmations || 0) + (vote === 'confirm' ? 1 : 0);
+      const rejections = (pin.rejections || 0) + (vote === 'reject' ? 1 : 0);
+      const update = { confirmations, rejections, status: statusAfterVote(pin, confirmations, rejections), updatedAt: now };
+      if (vote === 'confirm') update.lastConfirmedAt = now;
+
+      let updated;
+      if (hazardsCollection) {
+        const r = await hazardsCollection.updateOne(
+          { _id: pin._id, confirmations: pin.confirmations, rejections: pin.rejections, status: pin.status, voters: { $ne: voter } },
+          { $set: update, $addToSet: { voters: voter } }
+        );
+        if (!r.matchedCount) continue;
+        updated = await publicDoc(pin._id);
+      } else {
+        updated = Object.assign(pin, update, { voters: [...(pin.voters || []), voter] });
+      }
+      broadcastEvent('hazard_status_changed', { pin: updated });
+      return res.json({ success: true, data: publicPin(updated) });
     }
-    updateObj.$set = { updatedAt: new Date().toISOString() };
+    res.status(503).json({ success: false, message: 'Please try again' });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
 
-    let updatedPin;
+// POST /api/pins/:id/flag - Report an offensive or private photo/note. Two different people
+// hide it until an admin decides; the hazard itself stays on the map.
+const FLAGS_TO_HIDE = 2;
+app.post('/api/pins/:id/flag', voteLimit, async (req, res) => {
+  try {
+    const who = req.user ? req.user.sub : (typeof req.body?.deviceId === 'string' ? req.body.deviceId.slice(0, 64) : null);
+    if (!who) return res.status(400).json({ success: false, message: 'deviceId is required' });
+    const pin = await findHazardDoc(req.params.id, NO_PHOTO);
+    if (!pin) return res.status(404).json({ success: false, message: 'Pin not found' });
+    if (pin.contentReviewed) return res.json({ success: true, hidden: false }); // an admin already checked it
+    let updated;
     if (hazardsCollection) {
-      const pinDoc = await findHazardDoc(id);
-      if (!pinDoc) return res.status(404).json({ success: false, message: 'Pin not found' });
-      if (deviceId && (pinDoc.voters || []).includes(deviceId)) {
-        return res.status(409).json({ success: false, message: 'This device already voted on this hazard', data: publicPin(toPinDoc(pinDoc)) });
-      }
-
-      const confirmations = (pinDoc.confirmations || 0) + (vote === 'confirm' ? 1 : 0);
-      const rejections = (pinDoc.rejections || 0) + (vote === 'reject' ? 1 : 0);
-      let status = pinDoc.status;
-
-      // Master plan rules:
-      // 3 positive votes -> Verified
-      // 2 negative votes -> Flagged / Unverified
-      if (confirmations >= 3) status = 'verified';
-      if (rejections >= 2) status = 'flagged';
-
-      await hazardsCollection.updateOne(
-        { _id: pinDoc._id },
-        {
-          $set: { confirmations, rejections, status, updatedAt: new Date().toISOString() },
-          ...(deviceId ? { $addToSet: { voters: deviceId } } : {})
-        }
-      );
-
-      const doc = await hazardsCollection.findOne({ _id: pinDoc._id });
-      updatedPin = toPinDoc(doc);
+      await hazardsCollection.updateOne({ _id: pin._id }, [
+        { $set: { flaggers: { $setUnion: [{ $ifNull: ['$flaggers', []] }, [who]] } } },
+        { $set: { contentFlags: { $size: '$flaggers' }, contentHidden: { $gte: [{ $size: '$flaggers' }, FLAGS_TO_HIDE] } } }
+      ]);
+      updated = await publicDoc(pin._id);
     } else {
-      const index = pins.findIndex(p => p.id === id);
-      if (index === -1) return res.status(404).json({ success: false, message: 'Pin not found' });
-      if (deviceId && (pins[index].voters || []).includes(deviceId)) {
-        return res.status(409).json({ success: false, message: 'This device already voted on this hazard', data: publicPin(pins[index]) });
-      }
-      if (deviceId) pins[index].voters = [...(pins[index].voters || []), deviceId];
-
-      if (vote === 'confirm') pins[index].confirmations += 1;
-      if (vote === 'reject') pins[index].rejections += 1;
-
-      if (pins[index].confirmations >= 3) pins[index].status = 'verified';
-      if (pins[index].rejections >= 2) pins[index].status = 'flagged';
-
-      pins[index].updatedAt = new Date().toISOString();
-      updatedPin = pins[index];
+      pin.flaggers = [...new Set([...(pin.flaggers || []), who])];
+      pin.contentFlags = pin.flaggers.length;
+      pin.contentHidden = pin.contentFlags >= FLAGS_TO_HIDE;
+      updated = pin;
     }
+    broadcastEvent('hazard_status_changed', { pin: updated });
+    res.json({ success: true, hidden: !!updated.contentHidden, data: publicPin(updated) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
 
-    // Tell every connected client about the new counts / status
-    broadcastEvent('hazard_status_changed', { pin: updatedPin });
-
-    res.json({
-      success: true,
-      message: `Vote recorded (${vote})`,
-      data: publicPin(updatedPin)
-    });
+// PATCH /api/pins/:id/content - Admin decision on a flagged photo/note
+app.patch('/api/pins/:id/content', otpAuth.requireAdmin, async (req, res) => {
+  const action = req.body && req.body.action;
+  if (!['keep', 'remove'].includes(action)) return res.status(400).json({ success: false, message: 'action must be keep or remove' });
+  try {
+    const pin = await findHazardDoc(req.params.id, NO_PHOTO);
+    if (!pin) return res.status(404).json({ success: false, message: 'Pin not found' });
+    const update = {
+      flaggers: [], contentFlags: 0, contentHidden: false, updatedAt: new Date().toISOString(),
+      ...(action === 'keep' ? { contentReviewed: true } : { photoUrl: null, photoHash: null, description: '' })
+    };
+    let updated;
+    if (hazardsCollection) {
+      await hazardsCollection.updateOne({ _id: pin._id }, { $set: update });
+      updated = await publicDoc(pin._id);
+    } else {
+      updated = Object.assign(pin, update);
+    }
+    broadcastEvent('hazard_status_changed', { pin: updated });
+    res.json({ success: true, data: publicPin(updated) });
   } catch (error) {
     sendError(res, error);
   }
@@ -1114,163 +1224,13 @@ app.post('/api/notify', otpAuth.requireAdmin, async (req, res) => {
 // ==========================================
 
 // GET /api/pins/:id/report - Generate formatted municipal PDF report
-app.get('/api/pins/:id/report', async (req, res) => {
+app.get('/api/pins/:id/report', limiter(10, 30, 'Too many reports requested. Try again later.'), async (req, res) => {
   try {
-    const { id } = req.params;
-    let pin = null;
-
-    if (hazardsCollection) {
-      const doc = await findHazardDoc(id);
-      if (doc) pin = toPinDoc(doc);
-    } else {
-      pin = pins.find(p => p.id === id) || pins[0];
-    }
-
-    if (!pin) {
-      return res.status(404).json({ success: false, message: 'Pin not found' });
-    }
-
-    const doc = new PDFDocument({ margin: 50 });
+    const pin = toPinDoc(await findHazardDoc(req.params.id));
+    if (!pin) return res.status(404).json({ success: false, message: 'Pin not found' });
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename=RoadBump-Report-${pin.id}.pdf`);
-    doc.pipe(res);
-
-    // PDF Content Layout
-    doc.fontSize(20).fillColor('#D97706').text('GHMC ROADBUMP HAZARD REPORT', { align: 'center' });
-    doc.moveDown(0.5);
-    doc.fontSize(11).fillColor('#4B5563').text('Greater Hyderabad Municipal Corporation • Cyberabad Civic Ops', { align: 'center' });
-    doc.moveDown(1.5);
-
-    doc.rect(50, 110, 510, 2).fill('#E5E7EB');
-    doc.moveDown(2);
-
-    doc.fillColor('#111827').fontSize(14).text(`Hazard ID: ${pin.id}`);
-    doc.moveDown(0.5);
-    doc.fontSize(12).text(`Timestamp: ${pin.createdAt}`);
-    doc.text(`Location (GPS): Latitude ${pin.latitude}, Longitude ${pin.longitude}`);
-    doc.text(`Hazard Type: ${pin.type.toUpperCase()}`);
-    doc.text(`Severity: ${pin.severity} (Level ${pin.severityLevel || 1})`);
-    doc.text(`Status: ${pin.status.toUpperCase()}`);
-    doc.text(`Community Confirmations: ${pin.confirmations} | Rejections: ${pin.rejections}`);
-    doc.text(`Speed at Detection: ${pin.speed ? pin.speed + ' km/h' : 'N/A'}`);
-    doc.text(`Detection Mode: ${pin.source.toUpperCase()}`);
-    doc.text(`Reporter ID: ${pin.reporterId || 'Anonymous'}`);
-    if (pin.photoUrl) {
-      doc.text(`Photo Evidence URL: ${pin.photoUrl}`);
-    }
-
-    doc.moveDown(2);
-    doc.fontSize(10).fillColor('#6B7280').text('This report was automatically synthesized by the RoadBump Telemetry & Citizen Safety System for immediate public-works triage and road repair intervention.', {
-      align: 'justify'
-    });
-
-    doc.end();
-
-    // Auto-upload to Google Sheets (non-blocking, doesn't affect user download)
-    if (process.env.GOOGLE_SHEETS_AUTO_UPLOAD_ENABLED !== 'false') {
-      (async () => {
-        try {
-          // Re-generate PDF buffer for Google Sheets sync
-          const uploadDoc = new PDFDocument({ margin: 50 });
-          let uploadBuffers = [];
-          uploadDoc.on('data', chunk => uploadBuffers.push(chunk));
-          uploadDoc.on('end', async () => {
-            const pdfBuffer = Buffer.concat(uploadBuffers);
-
-            const uploadMetadata = {
-              pinId: pin.id || pin._id,
-              timestamp: pin.createdAt,
-              location: { latitude: pin.latitude, longitude: pin.longitude },
-              hazardType: pin.type,
-              severity: pin.severity,
-              severityLevel: pin.severityLevel,
-              status: pin.status,
-              confirmations: pin.confirmations,
-              rejections: pin.rejections,
-              speed: pin.speed,
-              source: pin.source,
-              reporterId: pin.reporterId,
-              address: pin.address,
-              depthCm: pin.depthCm,
-              photoUrl: pin.photoUrl,
-              civicStatus: pin.civicStatus,
-              ward: pin.ward
-            };
-
-            const uploadResult = await uploadReportToGoogleSheets(
-              pdfBuffer,
-              uploadMetadata,
-              {
-                enabled: true,
-                webhookUrl: process.env.GOOGLE_SHEETS_WEBHOOK_URL || ''
-              }
-            );
-
-            if (uploadResult.success) {
-              console.log(`📊 [Google Sheets] Auto-synced report for pin ${pin.id || pin._id}: ${uploadResult.mode || 'success'}`);
-            } else {
-              console.warn(`⚠️ [Google Sheets] Sync note for pin ${pin.id || pin._id}:`, uploadResult.reason || uploadResult.error);
-            }
-          });
-          uploadDoc.end();
-        } catch (uploadError) {
-          console.error('❌ Error in Google Sheets PDF upload process:', uploadError);
-        }
-      })();
-    }
-
-    // Auto-upload to Municipal Corporation API (non-blocking, doesn't affect user download)
-    if (process.env.GOVERNMENT_API_AUTO_UPLOAD_ENABLED === 'true' && process.env.GOVERNMENT_API_URL && process.env.GOVERNMENT_API_KEY) {
-      (async () => {
-        try {
-          // Re-generate PDF buffer for municipal upload
-          const municipalDoc = new PDFDocument({ margin: 50 });
-          let municipalBuffers = [];
-          municipalDoc.on('data', chunk => municipalBuffers.push(chunk));
-          municipalDoc.on('end', async () => {
-            const pdfBuffer = Buffer.concat(municipalBuffers);
-
-            const uploadMetadata = {
-              pinId: pin.id || pin._id,
-              timestamp: pin.createdAt,
-              location: { latitude: pin.latitude, longitude: pin.longitude },
-              hazardType: pin.type,
-              severity: pin.severity,
-              severityLevel: pin.severityLevel,
-              status: pin.status,
-              confirmations: pin.confirmations,
-              rejections: pin.rejections,
-              speed: pin.speed,
-              source: pin.source,
-              reporterId: pin.reporterId,
-              address: pin.address,
-              depthCm: pin.depthCm,
-              photoUrl: pin.photoUrl
-            };
-
-            const { uploadPDFToGovernment } = require('./services/governmentUploadService');
-            const uploadResult = await uploadPDFToGovernment(
-              pdfBuffer,
-              uploadMetadata,
-              {
-                enabled: true,
-                apiUrl: process.env.GOVERNMENT_API_URL,
-                apiKey: process.env.GOVERNMENT_API_KEY
-              }
-            );
-
-            if (uploadResult.success) {
-              console.log(`✅ Auto-uploaded PDF for pin ${pin.id || pin._id} to municipal API`);
-            } else {
-              console.warn(`⚠️ Failed to auto-upload PDF for pin ${pin.id || pin._id}:`, uploadResult.reason || uploadResult.error);
-            }
-          });
-          municipalDoc.end();
-        } catch (uploadError) {
-          console.error('❌ Error in municipal PDF upload process:', uploadError);
-        }
-      })();
-    }
+    res.setHeader('Content-Disposition', `attachment; filename="RoadBump-${String(pin.id).replace(/[^\w-]/g, '')}.pdf"`);
+    writeReportPdf(pin, res);
   } catch (error) {
     sendError(res, error);
   }
@@ -1281,7 +1241,7 @@ app.get('/api/export/csv', otpAuth.requireAdmin, async (req, res) => {
   try {
     let list = pins;
     if (hazardsCollection) {
-      const snap = await hazardsCollection.find().toArray();
+      const snap = await hazardsCollection.find({}, { projection: NO_PHOTO }).toArray();
       list = snap.map(toPinDoc);
     }
 
@@ -1313,96 +1273,13 @@ app.get('/api/export/csv', otpAuth.requireAdmin, async (req, res) => {
 // POST /api/pins/:id/google-sheets - Sync a hazard pin & PDF report to Google Sheets
 app.post('/api/pins/:id/google-sheets', otpAuth.requireAdmin, async (req, res) => {
   try {
-    const { id } = req.params;
-    let pin = null;
-
-    if (hazardsCollection) {
-      if (ObjectId.isValid(id)) {
-        pin = await hazardsCollection.findOne({ _id: new ObjectId(id) });
-      }
-      if (!pin) {
-        pin = await hazardsCollection.findOne({ id: id });
-      }
-      if (pin) pin = toPinDoc(pin);
-    }
-    if (!pin) {
-      pin = pins.find(p => p.id === id);
-    }
-
-    if (!pin) {
-      return res.status(404).json({ success: false, error: 'Hazard not found' });
-    }
-
-    // Generate PDF buffer
-    const doc = new PDFDocument({ margin: 50 });
-    let buffers = [];
-    doc.on('data', chunk => buffers.push(chunk));
-    
-    doc.on('end', async () => {
-      try {
-        const pdfBuffer = Buffer.concat(buffers);
-
-        const uploadMetadata = {
-          pinId: pin.id || pin._id,
-          timestamp: pin.createdAt,
-          location: { latitude: pin.latitude, longitude: pin.longitude },
-          hazardType: pin.type,
-          severity: pin.severity,
-          severityLevel: pin.severityLevel,
-          status: pin.status,
-          confirmations: pin.confirmations,
-          rejections: pin.rejections,
-          speed: pin.speed,
-          source: pin.source,
-          reporterId: pin.reporterId,
-          address: pin.address,
-          depthCm: pin.depthCm,
-          photoUrl: pin.photoUrl,
-          civicStatus: pin.civicStatus,
-          ward: pin.ward
-        };
-
-        const result = await uploadReportToGoogleSheets(
-          pdfBuffer,
-          uploadMetadata,
-          {
-            enabled: true,
-            webhookUrl: req.body?.webhookUrl || process.env.GOOGLE_SHEETS_WEBHOOK_URL || ''
-          }
-        );
-
-        res.json({
-          success: true,
-          message: 'Hazard report synced to Google Sheets',
-          ...result
-        });
-      } catch (uploadErr) {
-        res.status(500).json({ success: false, error: uploadErr.message });
-      }
+    const pin = toPinDoc(await findHazardDoc(req.params.id));
+    if (!pin) return res.status(404).json({ success: false, error: 'Hazard not found' });
+    const result = await uploadReportToGoogleSheets(await reportPdfBuffer(pin), reportMetadata(pin), {
+      enabled: true,
+      webhookUrl: process.env.GOOGLE_SHEETS_WEBHOOK_URL || ''
     });
-
-    // Write PDF Content
-    doc.fontSize(22).fillColor('#1E3A8A').text('ROAD HAZARD TELEMETRY REPORT', { align: 'center' });
-    doc.fontSize(10).fillColor('#4B5563').text('ROAD SAFETY & MUNICIPAL INFRASTRUCTURE AUDIT', { align: 'center' });
-    doc.moveDown(1.5);
-    doc.fontSize(14).fillColor('#111827').text(`Report ID: ${pin.id}`);
-    doc.moveDown(0.5);
-    doc.fontSize(12).text(`Timestamp: ${pin.createdAt}`);
-    doc.text(`Location (GPS): Latitude ${pin.latitude}, Longitude ${pin.longitude}`);
-    doc.text(`Hazard Type: ${pin.type.toUpperCase()}`);
-    doc.text(`Severity: ${pin.severity} (Level ${pin.severityLevel || 1})`);
-    doc.text(`Status: ${pin.status.toUpperCase()}`);
-    doc.text(`Community Confirmations: ${pin.confirmations} | Rejections: ${pin.rejections}`);
-    doc.text(`Speed at Detection: ${pin.speed ? pin.speed + ' km/h' : 'N/A'}`);
-    doc.text(`Detection Mode: ${pin.source.toUpperCase()}`);
-    doc.text(`Reporter ID: ${pin.reporterId || 'Anonymous'}`);
-    if (pin.photoUrl) {
-      doc.text(`Photo Evidence URL: ${pin.photoUrl}`);
-    }
-    doc.moveDown(2);
-    doc.fontSize(10).fillColor('#6B7280').text('Synced to Google Sheets via RoadBump Public Works Telemetry.', { align: 'justify' });
-    doc.end();
-
+    res.json({ message: 'Hazard report synced to Google Sheets', ...result, success: true });
   } catch (error) {
     sendError(res, error);
   }
@@ -1554,7 +1431,7 @@ app.patch('/api/pins/:id/civic', otpAuth.requireAdmin, async (req, res) => {
   const allowed = { pending: null, dispatched: 'verified', resolved: 'resolved', rejected: 'flagged' };
   if (!(civicStatus in allowed)) return res.status(400).json({ success: false, message: 'civicStatus must be pending, dispatched, resolved or rejected' });
   try {
-    const doc = await findHazardDoc(req.params.id);
+    const doc = await findHazardDoc(req.params.id, NO_PHOTO);
     if (!doc) return res.status(404).json({ success: false, message: 'Pin not found' });
     const update = {
       civicStatus,
@@ -1567,7 +1444,7 @@ app.patch('/api/pins/:id/civic', otpAuth.requireAdmin, async (req, res) => {
     let updated;
     if (hazardsCollection) {
       await hazardsCollection.updateOne({ _id: doc._id }, { $set: update });
-      updated = toPinDoc(await hazardsCollection.findOne({ _id: doc._id }));
+      updated = await publicDoc(doc._id);
     } else {
       Object.assign(doc, update);
       updated = doc;

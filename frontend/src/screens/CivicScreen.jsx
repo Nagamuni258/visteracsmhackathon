@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { pinStore } from '../services/pinStore';
 import { t } from '../i18n';
 
 // Admin-only municipal console. Everything shown comes from the reports in
@@ -9,7 +10,8 @@ const QUEUES = [
   { id: 'review', label: 'civic.q.review', match: p => !['dispatched', 'resolved', 'rejected'].includes(p.civicStatus) && !['flagged', 'faded', 'resolved'].includes(p.status) },
   { id: 'dispatched', label: 'civic.q.dispatched', match: p => p.civicStatus === 'dispatched' },
   { id: 'resolved', label: 'civic.q.resolved', match: p => p.civicStatus === 'resolved' || p.status === 'resolved' },
-  { id: 'rejected', label: 'civic.q.rejected', match: p => p.civicStatus === 'rejected' || p.status === 'flagged' }
+  { id: 'rejected', label: 'civic.q.rejected', match: p => p.civicStatus === 'rejected' || p.status === 'flagged' },
+  { id: 'content', label: 'civic.q.content', match: p => p.contentFlags > 0 }
 ];
 const SEVERITY_RANK = { Critical: 4, Severe: 3, Moderate: 2, Minor: 1 };
 const SEVERITY_COLOR = { Critical: '#7f1d1d', Severe: '#ef4444', Moderate: '#f59e0b', Minor: '#10b981' };
@@ -22,19 +24,35 @@ const hasPhoto = p => !!p?.hasPhoto;
 // Priority: severity first, then community confirmations, then reports merged
 const priority = p => (SEVERITY_RANK[p.severity] || 0) * 100 + (p.confirmations || 0) * 5 + (p.reportCount || 1) - (p.rejections || 0) * 10;
 
-export default function CivicScreen({ onToast, initialTicket, onNavigateToMap }) {
+// Admins also see photos that are hidden from everyone else, so the request carries the sign-in
+function AdminPhoto({ id }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => {
+    let url = null, gone = false;
+    api.getPhotoBlob(id).then(blob => {
+      if (!blob || gone) return;
+      url = URL.createObjectURL(blob);
+      setSrc(url);
+    }).catch(() => {});
+    return () => { gone = true; if (url) URL.revokeObjectURL(url); };
+  }, [id]);
+  return src ? <img src={src} alt="" className="w-full aspect-[4/3] object-cover" /> : null;
+}
+
+export default function CivicScreen({ onToast, onNavigateToMap }) {
   const [pins, setPins] = useState([]);
   const [loading, setLoading] = useState(true);
   const [queue, setQueue] = useState('review');
-  const [selectedId, setSelectedId] = useState(initialTicket ? key(initialTicket) : null);
+  const [selectedId, setSelectedId] = useState(null);
   const [busy, setBusy] = useState(null);
   const [note, setNote] = useState('');
   const [ai, setAi] = useState({});
 
   const load = async () => {
     try {
-      const list = await api.getPins();
-      if (Array.isArray(list)) setPins(list);
+      setPins(await api.getPins()); // the whole city, not just the area around this phone
+    } catch {
+      onToast(t('toast.notSent'));
     } finally {
       setLoading(false);
     }
@@ -42,11 +60,11 @@ export default function CivicScreen({ onToast, initialTicket, onNavigateToMap })
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 10000);
-    const unsub = api.subscribeToEvents(e => {
-      if (['hazard_detected', 'hazard_status_changed', 'hazard_approved', 'hazard_deleted'].includes(e.type)) load();
-    });
-    return () => { clearInterval(t); if (unsub) unsub(); };
+    return pinStore.onEvent(e => setPins(prev => {
+      const id = e.type === 'hazard_deleted' ? String(e.id) : key(e.pin);
+      const rest = prev.filter(p => key(p) !== id);
+      return e.pin ? [{ ...prev.find(p => key(p) === id), ...e.pin }, ...rest] : rest;
+    }));
   }, []);
 
   const counts = useMemo(() => Object.fromEntries(QUEUES.map(q => [q.id, pins.filter(q.match).length])), [pins]);
@@ -86,6 +104,11 @@ export default function CivicScreen({ onToast, initialTicket, onNavigateToMap })
     if (res && res.success !== false) onToast(msg);
     return res;
   });
+  const review = (action, msg) => run(action, async () => {
+    const res = await api.reviewContent(key(selected), action);
+    if (res.success) onToast(t(msg));
+    return res;
+  });
   const triage = () => run('ai', async () => {
     const res = await api.aiAnalyzePin(key(selected));
     if (res && res.success) setAi(prev => ({ ...prev, [key(selected)]: res.analysis }));
@@ -123,7 +146,7 @@ export default function CivicScreen({ onToast, initialTicket, onNavigateToMap })
         </button>
       </div>
 
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-5 gap-1.5">
         {QUEUES.map(q => (
           <button key={q.id} type="button" onClick={() => { setQueue(q.id); setSelectedId(null); }}
             className={`rounded-2xl p-2.5 text-left border ${queue === q.id ? 'bg-[#1A73E8] border-[#1A73E8] text-white' : 'bg-white border-slate-200 text-slate-700'}`}>
@@ -135,7 +158,7 @@ export default function CivicScreen({ onToast, initialTicket, onNavigateToMap })
 
       {selected ? (
         <section className="bg-white rounded-3xl shadow-sm overflow-hidden">
-          {hasPhoto(selected) && <img src={api.getPhotoUrl(key(selected))} alt="Reported hazard" className="w-full aspect-[4/3] object-cover" />}
+          {(hasPhoto(selected) || selected.contentHidden) && <AdminPhoto key={key(selected)} id={key(selected)} />}
           <div className="p-4 flex flex-col gap-3">
             <div className="flex items-start gap-3">
               <div className="flex-1 min-w-0">
@@ -164,6 +187,15 @@ export default function CivicScreen({ onToast, initialTicket, onNavigateToMap })
                 </div>
               ))}
             </dl>
+            {selected.contentFlags > 0 && (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 flex flex-col gap-2">
+                <p className="text-xs font-bold text-amber-900">{t('civic.flags', { n: selected.contentFlags })}</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" disabled={!!busy} onClick={() => review('keep', 'civic.toastKept')} className="h-11 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold disabled:opacity-50">{t('civic.keep')}</button>
+                  <button type="button" disabled={!!busy} onClick={() => review('remove', 'civic.toastRemoved')} className="h-11 rounded-xl bg-red-600 text-white text-xs font-bold disabled:opacity-50">{t('civic.remove')}</button>
+                </div>
+              </div>
+            )}
             {selected.description && <p className="text-sm text-slate-700 bg-slate-50 rounded-xl px-3 py-2">“{selected.description}”</p>}
 
             <div className="flex flex-col gap-1.5">

@@ -19,6 +19,6 @@ Source of truth for what the app actually does: `backend/public/privacy.html`, `
 
 Permissions to justify:
 - `ACCESS_FINE_LOCATION`: hazard positions, proximity alerts.
-- `FOREGROUND_SERVICE_LOCATION`: optional background detection, started by the user, with a persistent notification. Play asks for a video: record turning it on in Settings and the notification.
+- `FOREGROUND_SERVICE_LOCATION`: optional background detection and warnings, started by the user, with a persistent notification. Play asks for a video: record turning it on in Settings and the notification.
 - `CAMERA`: hazard photos.
 - `POST_NOTIFICATIONS`: background detection notification.

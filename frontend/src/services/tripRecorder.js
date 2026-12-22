@@ -1,72 +1,49 @@
-// ============================================================================
-// Trip recorder: logs real movement from GPS while a trip is running.
-// Every accepted fix is stored as { t, lat, lng, speedKmh, heading, acc }.
-// Live stats: duration, distance, current / average / max speed, heading,
-// hazards passed and sensor detections. Trips are kept on the phone
-// (localStorage) and uploaded to the backend when they end; uploads that
-// fail are retried later.
-// ============================================================================
+// Movement log: route, speed and distance while the HUD is in use. It is kept on the
+// phone and sent to the server in small pieces: only the points added since last time.
 import { api, getDeviceId } from '../api';
-import { distanceMeters, bearingDegrees } from './sensorEngine';
+import { distanceMeters, bearingDegrees } from '../utils/geo';
+import { location } from './location';
 
 const ACTIVE_KEY = 'roadbump_trip_active';
 const TRIPS_KEY = 'roadbump_trips';
 const POINTS_PREFIX = 'roadbump_trip_points_';
 const MAX_SAVED_TRIPS = 20;
-const MAX_ACCURACY_M = 50;      // ignore fixes worse than this
+const MAX_ACCURACY_M = 50;      // ignore positions worse than this
 const MIN_STEP_M = 3;           // jitter filter when standing still
 const HAZARD_PASS_RADIUS_M = 15;
-const MAX_UPLOAD_POINTS = 5000;
+const MAX_POINTS = 5000;
+const SYNC_MS = 60000;
+const SAVE_MS = 20000;
+const SCREEN_ON_MS = 2 * 60000; // keep the screen on this long after the last movement
 
 const read = (k, fallback) => {
   try { return JSON.parse(localStorage.getItem(k) || 'null') ?? fallback; } catch { return fallback; }
 };
 const write = (k, v) => {
-  try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full */ }
+  try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; /* storage full */ }
 };
 
-function emptyTrip() {
-  return {
-    id: `trip-${Date.now().toString(36)}`,
-    startedAt: new Date().toISOString(),
-    endedAt: null,
-    points: [],
-    distanceM: 0,
-    movingTimeS: 0,
-    maxSpeedKmh: 0,
-    currentSpeedKmh: 0,
-    heading: null,
-    accuracy: null,
-    hazardsPassed: [],
-    detections: 0
-  };
-}
+const emptyTrip = () => ({
+  id: `trip-${Date.now().toString(36)}`, startedAt: new Date().toISOString(), points: [], sent: 0,
+  distanceM: 0, movingTimeS: 0, maxSpeedKmh: 0, currentSpeedKmh: 0, heading: null, accuracy: null,
+  hazardsPassed: [], detections: 0
+});
 
 class TripRecorder {
   constructor() {
     this.trip = null;
-    this.watchId = null;
     this.listeners = new Set();
-    this.wakeLock = null;
-    this.timer = null;
     this.uploads = new Set(); // requests on their way to the server
     this.generation = 0;      // changes when logs are deleted
-    this.onDetection = () => {
-      if (!this.trip) return;
-      this.trip.detections += 1;
-      this.persist();
-      this.notify();
-    };
-    // Resume a trip that was running when the app was closed or reloaded
+    this.saved = read(TRIPS_KEY, []);
+    this.onDetection = () => { if (this.trip) this.trip.detections += 1; };
+    this.onHide = () => { if (document.visibilityState === 'hidden') this.persist(true); };
+    // Continue a log that was running when the app was closed
     const active = read(ACTIVE_KEY, null);
-    if (active && active.id && !active.endedAt) {
-      this.trip = active;
+    if (active && active.id && Array.isArray(active.points)) {
+      this.trip = { ...emptyTrip(), ...active, sent: Math.min(active.sent || 0, active.points.length) };
       setTimeout(() => this.attach(), 0);
     }
-  }
-
-  get recording() {
-    return !!this.trip;
   }
 
   subscribe(fn) {
@@ -76,48 +53,143 @@ class TripRecorder {
   }
 
   notify() {
+    if (!this.listeners.size) return;
     const snap = this.snapshot();
     this.listeners.forEach(fn => fn(snap));
   }
 
   snapshot() {
     const t = this.trip;
-    if (!t) return { recording: false, savedTrips: this.savedTrips() };
-    const durationS = Math.max(0, Math.round((Date.now() - Date.parse(t.startedAt)) / 1000));
-    const last = t.points[t.points.length - 1] || null;
+    if (!t) return { recording: false, points: [], pointCount: 0 };
     return {
       recording: true,
-      id: t.id,
       startedAt: t.startedAt,
-      durationS,
+      durationS: Math.max(0, Math.round((Date.now() - Date.parse(t.startedAt)) / 1000)),
       distanceM: Math.round(t.distanceM),
       currentSpeedKmh: t.currentSpeedKmh,
       avgSpeedKmh: t.movingTimeS > 0 ? +((t.distanceM / t.movingTimeS) * 3.6).toFixed(1) : 0,
       maxSpeedKmh: t.maxSpeedKmh,
       heading: t.heading,
       accuracy: t.accuracy,
-      pointCount: t.points.length,
-      last,
       points: t.points,
+      pointCount: t.points.length,
+      last: t.points[t.points.length - 1] || null,
       hazardsPassed: t.hazardsPassed.length,
-      detections: t.detections,
-      savedTrips: this.savedTrips()
+      detections: t.detections
     };
   }
 
-  savedTrips() {
-    return read(TRIPS_KEY, []);
-  }
-
-  // Radar mode: always tracking while the app is open
   ensureRunning() {
-    if (!this.trip) this.start().catch(() => {});
+    if (this.trip) return;
+    this.trip = emptyTrip();
+    this.attach();
+    this.notify();
   }
 
-  // Start a fresh session, saving the current one first
-  async reset() {
-    if (this.trip) await this.stop();
-    await this.start();
+  attach() {
+    if (this.unsubscribe) return;
+    this.unsubscribe = location.subscribe((_, pos) => pos && this.addFix(pos));
+    window.addEventListener('roadbump:autoHazardDetected', this.onDetection);
+    document.addEventListener('visibilitychange', this.onHide);
+    this.clock = setInterval(() => this.notify(), 1000);
+    this.syncTimer = setInterval(() => this.sync(), SYNC_MS);
+  }
+
+  detach() {
+    if (this.unsubscribe) this.unsubscribe();
+    this.unsubscribe = null;
+    window.removeEventListener('roadbump:autoHazardDetected', this.onDetection);
+    document.removeEventListener('visibilitychange', this.onHide);
+    clearInterval(this.clock);
+    clearInterval(this.syncTimer);
+    this.releaseScreen();
+  }
+
+  // The screen stays on while driving, not while the phone lies on a table
+  async keepScreenOn() {
+    clearTimeout(this.screenTimer);
+    this.screenTimer = setTimeout(() => this.releaseScreen(), SCREEN_ON_MS);
+    if (this.wakeLock || this.askingWakeLock || !('wakeLock' in navigator)) return;
+    this.askingWakeLock = true;
+    try {
+      this.wakeLock = await navigator.wakeLock.request('screen');
+      this.wakeLock.addEventListener('release', () => { this.wakeLock = null; });
+    } catch { /* not allowed right now */ }
+    this.askingWakeLock = false;
+  }
+
+  releaseScreen() {
+    clearTimeout(this.screenTimer);
+    if (this.wakeLock) this.wakeLock.release().catch(() => {});
+    this.wakeLock = null;
+  }
+
+  addFix(pos) {
+    const t = this.trip;
+    if (!t) return;
+    const c = pos.coords;
+    t.accuracy = Math.round(c.accuracy);
+    if (c.accuracy > MAX_ACCURACY_M) return;
+
+    const now = pos.timestamp || Date.now();
+    const gpsSpeed = Number.isFinite(c.speed) ? c.speed * 3.6 : null;
+    const point = {
+      t: now, lat: +c.latitude.toFixed(6), lng: +c.longitude.toFixed(6),
+      speedKmh: +(gpsSpeed || 0).toFixed(1),
+      heading: Number.isFinite(c.heading) ? Math.round(c.heading) : null,
+      acc: Math.round(c.accuracy)
+    };
+    const prev = t.points[t.points.length - 1];
+    if (prev) {
+      const d = distanceMeters(prev.lat, prev.lng, point.lat, point.lng);
+      const dt = (now - prev.t) / 1000;
+      if (dt <= 0) return;
+      const derived = (d / dt) * 3.6;
+      // A parked phone's position wanders a few metres. Trust the receiver's own speed when
+      // it gives one; otherwise count only steps larger than the error radius.
+      const moving = gpsSpeed !== null
+        ? gpsSpeed > 1.5 && d >= MIN_STEP_M
+        : d >= Math.max(MIN_STEP_M, c.accuracy, prev.acc || 0) && derived > 1.5;
+      if (!moving) { t.currentSpeedKmh = 0; return; }
+      if (gpsSpeed === null) point.speedKmh = +derived.toFixed(1);
+      if (point.heading === null && d >= 5) point.heading = Math.round(bearingDegrees(prev.lat, prev.lng, point.lat, point.lng));
+      t.distanceM += d;
+      if (dt < 120) t.movingTimeS += dt; // a longer gap means the app was closed or standing
+      if (point.speedKmh < 250) t.maxSpeedKmh = Math.max(t.maxSpeedKmh, point.speedKmh);
+      this.keepScreenOn();
+    }
+    t.currentSpeedKmh = point.speedKmh;
+    if (point.heading !== null) t.heading = point.heading;
+    t.points.push(point);
+    this.persist();
+  }
+
+  checkHazards(pins) {
+    const last = this.trip && this.trip.points[this.trip.points.length - 1];
+    if (!last) return;
+    for (const p of pins) {
+      if (Math.abs(p.latitude - last.lat) > 0.0003) continue;
+      const id = String(p.id);
+      if (!this.trip.hazardsPassed.includes(id) && distanceMeters(last.lat, last.lng, p.latitude, p.longitude) <= HAZARD_PASS_RADIUS_M) {
+        this.trip.hazardsPassed.push(id);
+      }
+    }
+  }
+
+  // Writing a long route takes time, so not on every point
+  persist(force = false) {
+    if (!this.trip || (!force && Date.now() - (this.savedAt || 0) < SAVE_MS)) return;
+    this.savedAt = Date.now();
+    write(ACTIVE_KEY, this.trip);
+  }
+
+  summary(t, endedAt = null) {
+    const s = this.trip === t ? this.snapshot() : null;
+    return {
+      id: t.id, deviceId: getDeviceId(), startedAt: t.startedAt, endedAt,
+      durationS: s.durationS, distanceM: s.distanceM, avgSpeedKmh: s.avgSpeedKmh, maxSpeedKmh: t.maxSpeedKmh,
+      hazardsPassed: t.hazardsPassed, detections: t.detections
+    };
   }
 
   send(trip) {
@@ -128,6 +200,59 @@ class TripRecorder {
     return p;
   }
 
+  // Sends what the server does not have yet. Returns true when it has everything.
+  async push(summary, points, sent) {
+    const all = { ...summary, pointCount: points.length, points: points.slice(-MAX_POINTS) };
+    let res = await this.send(sent ? { ...summary, fromIndex: sent, points: points.slice(sent) } : all);
+    if (res.code === 'resend') res = await this.send(all);
+    return !!res.success;
+  }
+
+  async sync() {
+    const t = this.trip;
+    if (!t || this.syncing || t.points.length < 2 || t.points.length === t.sent) return;
+    this.syncing = true;
+    const count = t.points.length;
+    try {
+      if (await this.push(this.summary(t), t.points.slice(0, count), t.sent)) t.sent = count;
+    } catch { /* offline: the next sync sends it */ }
+    this.syncing = false;
+  }
+
+  // Finish this log and start a new one. Returns the finished log's summary.
+  async reset() {
+    const t = this.trip;
+    if (!t) return null;
+    const summary = { ...this.summary(t, new Date().toISOString()), uploaded: false };
+    this.trip = emptyTrip();
+    this.persist(true);
+    this.notify();
+    if (t.points.length < 2) return summary;
+    this.saved = [summary, ...this.saved].slice(0, MAX_SAVED_TRIPS);
+    write(TRIPS_KEY, this.saved);
+    write(POINTS_PREFIX + t.id, t.points);
+    this.upload(summary, t.points, t.sent);
+    return summary;
+  }
+
+  async upload(summary, points, sent = 0) {
+    try {
+      if (!await this.push(summary, points, sent)) return;
+      this.saved = this.saved.map(s => (s.id === summary.id ? { ...s, uploaded: true } : s));
+      write(TRIPS_KEY, this.saved);
+      localStorage.removeItem(POINTS_PREFIX + summary.id);
+    } catch { /* offline: retryUploads() tries again */ }
+  }
+
+  async retryUploads() {
+    const generation = this.generation;
+    for (const s of this.saved.filter(x => !x.uploaded)) {
+      if (generation !== this.generation) return; // deleted meanwhile
+      const points = read(POINTS_PREFIX + s.id, null);
+      if (points) await this.upload(s, points);
+    }
+  }
+
   // Delete every movement log, on the phone and on the server. Waits for uploads that
   // are already on their way, so none of them can arrive after the deletion.
   async deleteAll() {
@@ -135,6 +260,7 @@ class TripRecorder {
     this.generation += 1;
     this.detach();
     this.trip = null;
+    this.saved = [];
     try {
       Object.keys(localStorage)
         .filter(k => k === ACTIVE_KEY || k === TRIPS_KEY || k.startsWith(POINTS_PREFIX))
@@ -148,192 +274,6 @@ class TripRecorder {
       return res.deleted;
     } finally {
       if (wasRecording) this.ensureRunning(); // a new, empty log
-    }
-  }
-
-  // Push the in-progress session to the server (upserted by trip id)
-  async syncLive() {
-    const t = this.trip;
-    if (!t || t.points.length < 2) return;
-    const snap = this.snapshot();
-    try {
-      await this.send({
-        id: t.id, startedAt: t.startedAt, endedAt: null,
-        durationS: snap.durationS, distanceM: snap.distanceM, avgSpeedKmh: snap.avgSpeedKmh,
-        maxSpeedKmh: t.maxSpeedKmh, hazardsPassed: t.hazardsPassed, detections: t.detections,
-        deviceId: getDeviceId(), points: t.points.slice(-MAX_UPLOAD_POINTS)
-      });
-    } catch { /* offline: next sync or stop() will retry */ }
-  }
-
-  async start() {
-    if (this.trip) return;
-    if (!navigator.geolocation) throw new Error('GPS not available on this device');
-    this.trip = emptyTrip();
-    this.persist();
-    this.attach();
-    this.notify();
-  }
-
-  attach() {
-    this.watchId = navigator.geolocation.watchPosition(
-      pos => this.addFix(pos),
-      err => console.warn('Trip GPS:', err.message),
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
-    );
-    window.addEventListener('roadbump:autoHazardDetected', this.onDetection);
-    this.timer = setInterval(() => this.notify(), 1000); // tick the clock
-    this.syncTimer = setInterval(() => this.syncLive(), 60000);
-    this.keepScreenOn();
-  }
-
-  detach() {
-    if (this.watchId != null) navigator.geolocation.clearWatch(this.watchId);
-    this.watchId = null;
-    window.removeEventListener('roadbump:autoHazardDetected', this.onDetection);
-    clearInterval(this.timer);
-    clearInterval(this.syncTimer);
-    this.timer = null;
-    this.syncTimer = null;
-    if (this.wakeLock) { this.wakeLock.release().catch(() => {}); this.wakeLock = null; }
-  }
-
-  // Browsers stop GPS when the screen sleeps; keep it on while recording
-  async keepScreenOn() {
-    try {
-      if ('wakeLock' in navigator) {
-        this.wakeLock = await navigator.wakeLock.request('screen');
-        document.addEventListener('visibilitychange', async () => {
-          if (this.trip && document.visibilityState === 'visible' && !this.wakeLock) {
-            try { this.wakeLock = await navigator.wakeLock.request('screen'); } catch { /* denied */ }
-          }
-        }, { once: true });
-        this.wakeLock.addEventListener('release', () => { this.wakeLock = null; });
-      }
-    } catch { /* not supported */ }
-  }
-
-  addFix(pos) {
-    const t = this.trip;
-    if (!t) return;
-    const c = pos.coords;
-    t.accuracy = Math.round(c.accuracy);
-    if (c.accuracy > MAX_ACCURACY_M) { this.notify(); return; }
-
-    const now = pos.timestamp || Date.now();
-    const point = {
-      t: now,
-      lat: +c.latitude.toFixed(6),
-      lng: +c.longitude.toFixed(6),
-      speedKmh: null,
-      heading: Number.isFinite(c.heading) ? Math.round(c.heading) : null,
-      acc: Math.round(c.accuracy)
-    };
-    const prev = t.points[t.points.length - 1];
-
-    if (prev) {
-      const d = distanceMeters(prev.lat, prev.lng, point.lat, point.lng);
-      const dt = (now - prev.t) / 1000;
-      if (dt <= 0) return;
-      const gpsSpeed = c.speed != null && !isNaN(c.speed) ? c.speed * 3.6 : null;
-      const derived = (d / dt) * 3.6;
-      // Standing still: GPS wanders a few metres. Don't count it as movement.
-      // GPS drift while parked is a few metres in random directions. Trust the
-      // receiver's own Doppler speed when it gives one; otherwise only count a
-      // step that is larger than the fix's error radius.
-      const moving = gpsSpeed != null
-        ? gpsSpeed > 1.5 && d >= MIN_STEP_M
-        : d >= Math.max(MIN_STEP_M, c.accuracy, prev.acc || 0) && derived > 1.5;
-      if (!moving) {
-        t.currentSpeedKmh = 0;
-        this.notify();
-        return;
-      }
-      point.speedKmh = +(gpsSpeed != null ? gpsSpeed : derived).toFixed(1);
-      if (point.heading == null && d >= 5) point.heading = Math.round(bearingDegrees(prev.lat, prev.lng, point.lat, point.lng));
-      t.distanceM += d;
-      t.movingTimeS += dt;
-      // ignore physically impossible spikes (bad fix) for the max
-      if (point.speedKmh < 250) t.maxSpeedKmh = Math.max(t.maxSpeedKmh, point.speedKmh);
-    } else {
-      point.speedKmh = c.speed != null && !isNaN(c.speed) ? +(c.speed * 3.6).toFixed(1) : 0;
-    }
-
-    t.currentSpeedKmh = point.speedKmh || 0;
-    if (point.heading != null) t.heading = point.heading;
-    t.points.push(point);
-    if (t.points.length % 5 === 0) this.persist();
-    this.notify();
-  }
-
-  // Called by the HUD with the current hazard list
-  checkHazards(pins) {
-    const t = this.trip;
-    const last = t && t.points[t.points.length - 1];
-    if (!last || !Array.isArray(pins)) return;
-    for (const p of pins) {
-      const id = String(p.id || p._id);
-      if (t.hazardsPassed.includes(id)) continue;
-      if (distanceMeters(last.lat, last.lng, p.latitude, p.longitude) <= HAZARD_PASS_RADIUS_M) {
-        t.hazardsPassed.push(id);
-        this.persist();
-        this.notify();
-      }
-    }
-  }
-
-  persist() {
-    if (this.trip) write(ACTIVE_KEY, this.trip);
-  }
-
-  async stop() {
-    const t = this.trip;
-    if (!t) return null;
-    this.detach();
-    t.endedAt = new Date().toISOString();
-    const snap = this.snapshot();
-    const summary = {
-      id: t.id,
-      startedAt: t.startedAt,
-      endedAt: t.endedAt,
-      durationS: snap.durationS,
-      distanceM: snap.distanceM,
-      avgSpeedKmh: snap.avgSpeedKmh,
-      maxSpeedKmh: t.maxSpeedKmh,
-      pointCount: t.points.length,
-      hazardsPassed: t.hazardsPassed,
-      detections: t.detections,
-      deviceId: getDeviceId(),
-      uploaded: false
-    };
-    this.trip = null;
-    localStorage.removeItem(ACTIVE_KEY);
-
-    const trips = [summary, ...this.savedTrips()].slice(0, MAX_SAVED_TRIPS);
-    write(TRIPS_KEY, trips);
-    write(POINTS_PREFIX + t.id, t.points);
-    this.notify();
-    await this.upload(summary, t.points);
-    return summary;
-  }
-
-  async upload(summary, points) {
-    try {
-      const step = Math.max(1, Math.ceil(points.length / MAX_UPLOAD_POINTS));
-      const res = await this.send({ ...summary, points: points.filter((_, i) => i % step === 0) });
-      if (res && res.success) {
-        write(TRIPS_KEY, this.savedTrips().map(tr => (tr.id === summary.id ? { ...tr, uploaded: true } : tr)));
-        localStorage.removeItem(POINTS_PREFIX + summary.id);
-        this.notify();
-      }
-    } catch { /* offline: retried by retryUploads() */ }
-  }
-
-  async retryUploads() {
-    const generation = this.generation;
-    for (const tr of this.savedTrips().filter(x => !x.uploaded)) {
-      if (generation !== this.generation) return; // deleted meanwhile
-      await this.upload(tr, read(POINTS_PREFIX + tr.id, []));
     }
   }
 }

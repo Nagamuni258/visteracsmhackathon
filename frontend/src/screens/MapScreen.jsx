@@ -1,41 +1,18 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { api, HYD_DEFAULT_COORDS } from '../api';
 import { isMyReport } from '../utils/myReports';
+import { shareText } from '../utils/nativeBridge';
+import { distanceMeters, formatDistance } from '../utils/geo';
+import { location } from '../services/location';
+import { pinStore, pinId } from '../services/pinStore';
+import { useService, TYPE_ICON, SEVERITY_COLORS } from '../components/ui';
 import { t } from '../i18n';
 import { createTileLayer, TILE_PROVIDERS, DEFAULT_PROVIDER, downloadArea, countAreaTiles } from '../utils/tileCache';
 
-// Haversine distance calculator in meters
-function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
-  if (!lat1 || !lon1 || !lat2 || !lon2) return null;
-  const R = 6371e3; // Earth radius in meters
-  const phi1 = (lat1 * Math.PI) / 180;
-  const phi2 = (lat2 * Math.PI) / 180;
-  const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
-  const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
-
-  const a =
-    Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
-    Math.cos(phi1) * Math.cos(phi2) * Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.round(R * c);
-}
-
-function formatDistance(meters) {
-  const m = Number(meters);
-  if (!Number.isFinite(m) || m < 0) return '~75m';
-  if (m < 1000) return `${Math.round(m)}m`;
-  return `${(m / 1000).toFixed(1)}km`;
-}
-
-
-// Claude Live Map Severity Palette
-const SEVERITY_COLORS = {
-  Minor: '#10b981',      // emerald green
-  Moderate: '#f59e0b',   // amber
-  Severe: '#ef4444',     // red
-  Critical: '#7f1d1d'    // dark red
-};
+// Reports are written by strangers: never put their text into HTML unescaped
+const escapeHtml = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
 // Create custom Google Maps teardrop marker for Leaflet
 function createGoogleTeardropIcon(pin, isSelected) {
@@ -47,7 +24,9 @@ function createGoogleTeardropIcon(pin, isSelected) {
   const pinColor = isFaded ? '#9AA0A6' : (SEVERITY_COLORS[pin.severity] || '#EA4335');
   const statusBadge = isVerified ? '✓' : isFlagged ? '⚑' : isFaded ? '…' : '';
   const iconSymbol = isSpeedBreaker ? 'speed' : isMetalPlate ? 'shield' : 'warning';
-  const label = (pin?.address ? String(pin.address).split(',')[0].replace('Incident at ', '') : pin?.type) || 'Hazard';
+  // Coordinates make a poor label; the kind of hazard says more
+  const place = /\p{L}/u.test(pin.address || '') ? String(pin.address).split(',')[0] : '';
+  const label = escapeHtml(place || typeLabel(pin.type));
 
   return L.divIcon({
     className: 'custom-leaflet-gpin',
@@ -93,16 +72,20 @@ function createUserGpsIcon() {
 }
 
 const FILTERS = [
-  { id: 'all' }, { id: 'verified' }, { id: 'critical' }, { id: 'unverified' }, { id: 'speedbreakers' }
+  { id: 'all', match: () => true },
+  { id: 'mine', match: p => isMyReport(pinId(p)) },
+  { id: 'verified', match: p => p.status === 'verified' },
+  { id: 'critical', match: p => p.severityLevel >= 4 },
+  { id: 'unverified', match: p => !['verified', 'flagged', 'faded'].includes(p.status) },
+  { id: 'speedbreakers', match: p => p.type === 'speed-breaker' }
 ];
 const typeLabel = k => (['pothole', 'speed-breaker', 'metal-plate'].includes(k) ? t(`type.${k}`) : t('type.hazard'));
-const TYPE_ICON = { pothole: 'warning', 'speed-breaker': 'speed', 'metal-plate': 'shield' };
 const STATUS_STYLE = {
   verified: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   flagged: 'bg-red-50 text-red-700 border-red-200',
   faded: 'bg-slate-100 text-slate-500 border-slate-200'
 };
-const pinKey = p => String(p?.id || p?._id || '');
+const pinKey = pinId;
 
 // Map fills the space between the app header and the bottom tab bar
 function useChromeInsets() {
@@ -124,20 +107,20 @@ function useChromeInsets() {
   return insets;
 }
 
-export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
+export default function MapScreen({ onReport, onToast, focusedPin }) {
+  const { pins, loaded } = useService(pinStore);
+  const gps = useService(location);
   const [activeFilter, setActiveFilter] = useState('all');
   const [mapType, setMapType] = useState(DEFAULT_PROVIDER);
   const [online, setOnline] = useState(navigator.onLine !== false);
   const [areaJob, setAreaJob] = useState(null); // { done, total, failed } while saving an area
   const [votedIds, setVotedIds] = useState(() => new Set());
-  const [gpsLocation, setGpsLocation] = useState(null); // real fix only
-  const [livePins, setLivePins] = useState([]);
-  const [selectedHazard, setSelectedHazard] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const [confirmFlag, setConfirmFlag] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   const [clickedCoords, setClickedCoords] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [deleting, setDeleting] = useState(false);
-  const [loaded, setLoaded] = useState(false);
   const insets = useChromeInsets();
 
   const mapContainerRef = useRef(null);
@@ -146,20 +129,9 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
   const markersGroupRef = useRef(null);
   const userMarkerRef = useRef(null);
   const followedOnceRef = useRef(false);
+  const markersRef = useRef(new Map());
 
-  const fetchPins = async () => {
-    try {
-      const pins = await api.getPins();
-      if (Array.isArray(pins)) {
-        setLivePins(pins);
-        setSelectedHazard(prev => (prev ? pins.find(p => pinKey(p) === pinKey(prev)) || null : prev));
-      }
-    } catch (e) {
-      console.warn('Pin fetch error:', e);
-    } finally {
-      setLoaded(true);
-    }
-  };
+  const setSelectedHazard = pin => { setSelectedId(pin ? pinKey(pin) : null); setConfirmFlag(false); };
 
   // Focus a pin handed over from another screen (HUD, report, civic)
   useEffect(() => {
@@ -167,7 +139,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
     const lat = parseFloat(focusedPin.latitude);
     const lng = parseFloat(focusedPin.longitude);
     if (isNaN(lat) || isNaN(lng)) return;
-    setLivePins(prev => (prev.some(p => pinKey(p) === pinKey(focusedPin)) ? prev : [focusedPin, ...prev]));
+    followedOnceRef.current = true; // stay on this hazard instead of jumping to the user
     setSelectedHazard(focusedPin);
     setListOpen(false);
     if (mapInstanceRef.current) mapInstanceRef.current.flyTo([lat, lng], 17, { duration: 0.8 });
@@ -191,49 +163,34 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
       setClickedCoords({ lat: +e.latlng.lat.toFixed(6), lng: +e.latlng.lng.toFixed(6) });
     });
     mapInstanceRef.current = map;
-    setTimeout(() => map.invalidateSize(), 200);
+    const settle = setTimeout(() => map.invalidateSize(), 200);
 
-    fetchPins();
-    const poll = setInterval(fetchPins, 5000);
-
-    let geoWatchId = null;
-    if (navigator.geolocation) {
-      geoWatchId = navigator.geolocation.watchPosition(
-        pos => {
-          const loc = {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            accuracy: Math.round(pos.coords.accuracy)
-          };
-          setGpsLocation(loc);
-          if (!userMarkerRef.current) {
-            userMarkerRef.current = L.marker([loc.latitude, loc.longitude], { icon: createUserGpsIcon(), zIndexOffset: 1000 }).addTo(map);
-          } else {
-            userMarkerRef.current.setLatLng([loc.latitude, loc.longitude]);
-          }
-          if (!followedOnceRef.current) {
-            followedOnceRef.current = true;
-            map.setView([loc.latitude, loc.longitude], 16);
-          }
-        },
-        err => console.log('Map GPS:', err.message),
-        { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 }
-      );
-    }
-
-    const unsubscribe = api.subscribeToEvents(event => {
-      if (['hazard_detected', 'hazard_approved', 'hazard_status_changed', 'hazard_deleted'].includes(event.type)) fetchPins();
+    map.on('moveend', () => {
+      const c = map.getCenter();
+      if (map.getZoom() >= 11) pinStore.loadArea(c.lat, c.lng);
     });
 
     return () => {
-      clearInterval(poll);
-      if (geoWatchId !== null) navigator.geolocation.clearWatch(geoWatchId);
-      if (unsubscribe) unsubscribe();
-      try { map.remove(); } catch (_) { /* already gone */ }
+      clearTimeout(settle);
+      map.remove();
       mapInstanceRef.current = null;
       userMarkerRef.current = null;
+      markersRef.current = new Map();
     };
   }, []);
+
+  // The user's position
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !gps.fix) return;
+    const here = [gps.latitude, gps.longitude];
+    if (userMarkerRef.current) userMarkerRef.current.setLatLng(here);
+    else userMarkerRef.current = L.marker(here, { icon: createUserGpsIcon(), zIndexOffset: 1000, interactive: false }).addTo(map);
+    if (!followedOnceRef.current) {
+      followedOnceRef.current = true;
+      map.setView(here, 16);
+    }
+  }, [gps.fix, gps.latitude, gps.longitude]);
 
   useEffect(() => {
     const up = () => setOnline(true), down = () => setOnline(false);
@@ -250,11 +207,11 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
     const z = Math.round(map.getZoom());
     const minZ = Math.max(12, z - 1), maxZ = Math.min(provider.maxZoom, z + 2);
     const total = countAreaTiles(map.getBounds(), minZ, maxZ);
-    if (total > 2500) return onToast(`That area needs ${total} tiles. Zoom in a little and try again.`);
+    if (total > 2500) return onToast(t('map.tooBig'));
     setAreaJob({ done: 0, total, failed: 0 });
     try {
       const r = await downloadArea(mapType, map.getBounds(), minZ, maxZ, (done, t, failed) => setAreaJob({ done, total: t, failed }));
-      onToast(r.failed ? `Saved ${r.done - r.failed} of ${r.total} map tiles (${r.failed} failed)` : `Saved this area for offline use (${r.total} tiles)`);
+      onToast(t('map.saved', { n: r.done - r.failed }));
     } catch (e) {
       onToast(`⚠️ ${e.message}`);
     } finally {
@@ -275,51 +232,45 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
     tileLayerRef.current = createTileLayer(mapType).addTo(map);
   }, [mapType]);
 
-  const distanceTo = p => (gpsLocation ? calculateDistanceMeters(gpsLocation.latitude, gpsLocation.longitude, p.latitude, p.longitude) : null);
+  const distanceTo = p => (gps.fix ? distanceMeters(gps.latitude, gps.longitude, p.latitude, p.longitude) : null);
 
   // Repaired hazards are gone from the road: keep them off the map
-  const activePins = livePins.filter(pin => pin.status !== 'resolved' && pin.civicStatus !== 'resolved');
-  const filteredPins = activePins.filter(pin => {
-    if (activeFilter === 'verified') return pin.status === 'verified';
-    if (activeFilter === 'critical') return pin.severity === 'Critical' || pin.severityLevel >= 4;
-    if (activeFilter === 'unverified') return !['verified', 'flagged', 'faded'].includes(pin.status);
-    if (activeFilter === 'speedbreakers') return pin.type === 'speed-breaker';
-    return true;
-  });
-  const counts = Object.fromEntries(FILTERS.map(f => [f.id, activePins.filter(pin => {
-    if (f.id === 'verified') return pin.status === 'verified';
-    if (f.id === 'critical') return pin.severity === 'Critical' || pin.severityLevel >= 4;
-    if (f.id === 'unverified') return !['verified', 'flagged', 'faded'].includes(pin.status);
-    if (f.id === 'speedbreakers') return pin.type === 'speed-breaker';
-    return true;
-  }).length]));
+  const activePins = useMemo(() => pins.filter(p => p.status !== 'resolved' && p.civicStatus !== 'resolved'), [pins]);
+  const filteredPins = useMemo(() => activePins.filter(FILTERS.find(f => f.id === activeFilter).match), [activePins, activeFilter]);
+  const counts = useMemo(() => Object.fromEntries(FILTERS.map(f => [f.id, activePins.filter(f.match).length])), [activePins]);
+  const sel = selectedId ? pins.find(p => pinKey(p) === selectedId) || (focusedPin && pinKey(focusedPin) === selectedId ? focusedPin : null) : null;
 
-  // Markers (tap = select; no Leaflet popups covering the map)
+  // Update only the markers that changed instead of rebuilding all of them
   useEffect(() => {
     const group = markersGroupRef.current;
     if (!group) return;
-    group.clearLayers();
-    filteredPins.forEach(pin => {
-      const lat = parseFloat(pin.latitude);
-      const lng = parseFloat(pin.longitude);
-      if (isNaN(lat) || isNaN(lng)) return;
-      const isSelected = selectedHazard && pinKey(pin) === pinKey(selectedHazard);
+    const old = markersRef.current, next = new Map();
+    for (const pin of filteredPins) {
+      if (!Number.isFinite(pin.latitude) || !Number.isFinite(pin.longitude)) continue;
+      const id = pinKey(pin), isSelected = id === selectedId;
+      const look = [pin.type, pin.severity, pin.status, pin.address, pin.latitude, pin.longitude, isSelected].join('|');
+      const known = old.get(id);
+      if (known && known.look === look) { next.set(id, known); old.delete(id); continue; }
       const label = `${typeLabel(pin.type)}, ${pin.severity ? t(`sev.${pin.severity}`) : '—'}, ${t(`status.${pin.status || 'unverified'}`)}`;
-      const marker = L.marker([lat, lng], { icon: createGoogleTeardropIcon(pin, isSelected), zIndexOffset: isSelected ? 500 : 100, title: label, alt: label, keyboard: true });
+      const marker = L.marker([pin.latitude, pin.longitude], { icon: createGoogleTeardropIcon(pin, isSelected), zIndexOffset: isSelected ? 500 : 100, title: label, alt: label, keyboard: true });
       marker.on('click', e => {
         L.DomEvent.stopPropagation(e);
         setClickedCoords(null);
         setListOpen(false);
         setSelectedHazard(pin);
-        mapInstanceRef.current && mapInstanceRef.current.panTo([lat, lng], { animate: true });
+        mapInstanceRef.current.panTo([pin.latitude, pin.longitude]);
       });
       group.addLayer(marker);
-    });
-  }, [livePins, activeFilter, selectedHazard]);
+      next.set(id, { marker, look });
+    }
+    old.forEach(({ marker }) => group.removeLayer(marker));
+    markersRef.current = next;
+  }, [filteredPins, selectedId]);
 
-  const nearby = [...filteredPins]
+  // Sorted only while the list is open
+  const nearby = !listOpen ? [] : filteredPins
     .map(p => ({ ...p, _dist: distanceTo(p) }))
-    .sort((a, b) => (a._dist ?? Infinity) - (b._dist ?? Infinity));
+    .sort((a, b) => (a._dist ?? Infinity) - (b._dist ?? Infinity)).slice(0, 100);
 
   const focusPin = p => {
     setSelectedHazard(p);
@@ -328,46 +279,41 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
   };
 
   const handleRecenter = () => {
-    if (!gpsLocation) return onToast('Waiting for GPS…');
-    mapInstanceRef.current && mapInstanceRef.current.flyTo([gpsLocation.latitude, gpsLocation.longitude], 17, { duration: 0.6 });
+    if (!gps.fix) return onToast(t('gps.waiting'));
+    mapInstanceRef.current && mapInstanceRef.current.flyTo([gps.latitude, gps.longitude], 17, { duration: 0.6 });
   };
 
-  const handleVote = async type => {
-    if (!selectedHazard) return;
-    const hazardId = pinKey(selectedHazard);
-    if (votedIds.has(hazardId)) return onToast('You already voted on this hazard.');
+  const handleVote = async vote => {
+    const id = pinKey(sel);
+    const d = distanceTo(sel);
+    if (d === null) return onToast(t('gps.waiting'));
+    if (d > 500) return onToast(t('vote.tooFar'));
     try {
-      const res = await api.submitFeedback(hazardId, type === 'up' ? 'confirm' : 'reject');
-      if (res && !res.success) return onToast(res.message || 'Vote not recorded');
-      setVotedIds(prev => new Set(prev).add(hazardId));
-      const serverPin = res && res.data;
-      if (serverPin) {
-        setLivePins(prev => prev.map(p => (pinKey(p) === hazardId ? { ...p, ...serverPin } : p)));
-        setSelectedHazard(prev => (prev ? { ...prev, ...serverPin } : prev));
-        if (serverPin.status !== selectedHazard.status && serverPin.status === 'verified') onToast('✅ Now verified by the community');
-        else if (serverPin.status !== selectedHazard.status && serverPin.status === 'flagged') onToast('🚩 Now flagged as disputed');
-        else onToast(type === 'up' ? '👍 Confirmed' : '👎 Marked as not there');
-      }
+      const res = await api.submitFeedback(id, vote, gps);
+      if (res.success || res.code === 'already_voted') setVotedIds(prev => new Set(prev).add(id));
+      if (!res.success) return onToast(res.code === 'already_voted' ? t('vote.already') : res.code === 'too_far' ? t('vote.tooFar') : `⚠️ ${res.message}`);
+      pinStore.upsert(res.data);
+      const changed = res.data.status !== sel.status;
+      onToast(t(changed && res.data.status === 'verified' ? 'vote.verified' : changed && res.data.status === 'flagged' ? 'vote.flagged' : vote === 'confirm' ? 'vote.thanksYes' : 'vote.thanksNo'));
     } catch {
-      onToast('Could not reach the server');
+      onToast(t('toast.notSent'));
     }
   };
 
   const deleteMine = async () => {
-    const id = pinKey(selectedHazard);
+    const id = pinKey(sel);
     setDeleting(true);
     try {
       const res = await api.deleteMyReport(id);
       if (!res.success && res.code !== 'not_found') return onToast(`⚠️ ${res.message || t('mine.failed')}`);
       if (res.success && !res.deleted) {
-        setSelectedHazard(res.data);
+        pinStore.upsert(res.data);
         onToast(t('mine.kept'));
       } else {
         setSelectedHazard(null);
-        setLivePins(prev => prev.filter(p => pinKey(p) !== id));
+        pinStore.remove(id);
         onToast(t('mine.deleted'));
       }
-      fetchPins();
     } catch {
       onToast(t('mine.failed'));
     } finally {
@@ -376,25 +322,44 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
     }
   };
 
-  const dropPin = async (lat, lng) => {
+  const flagContent = async () => {
+    setConfirmFlag(false);
     try {
-      const res = await api.createPin({
-        latitude: lat, longitude: lng, type: 'pothole', severity: 'Moderate', severityLevel: 2,
-        source: 'map_drop', address: `Reported on map [${lat.toFixed(5)}, ${lng.toFixed(5)}]`
-      });
-      if (res && res.success === false) return onToast(`⚠️ ${res.message}`);
-      setClickedCoords(null);
-      if (res && res.data) {
-        await fetchPins();
-        setSelectedHazard(res.data);
-        onToast(res.merged ? 'Merged with an existing hazard nearby' : '📍 Hazard added');
-      }
-    } catch (e) {
-      onToast(`Failed to add hazard: ${e.message}`);
+      const res = await api.flagContent(pinKey(sel));
+      if (res.data) pinStore.upsert(res.data);
+      onToast(res.success ? t('flag.thanks') : `⚠️ ${res.message}`);
+    } catch {
+      onToast(t('toast.notSent'));
     }
   };
 
-  const sel = selectedHazard;
+  // A ready-to-send message for the road department or a neighbours' group
+  const share = async () => {
+    const id = pinKey(sel);
+    const type = typeLabel(sel.type);
+    const lines = [
+      t('share.body', { type, sev: sel.severity ? t(`sev.${sel.severity}`) : '—', place: sel.address, date: new Date(sel.createdAt).toLocaleDateString(), n: sel.confirmations || 1 }),
+      `https://www.google.com/maps/search/?api=1&query=${sel.latitude},${sel.longitude}`,
+      sel.hasPhoto && `${t('share.photo')}: ${api.getPhotoUrl(id)}`,
+      `${t('share.pdf')}: ${api.getReportPdfUrl(id)}`
+    ];
+    if (await shareText(t('share.subject', { type }), lines.filter(Boolean).join('\n')) === 'copied') onToast(t('share.copied'));
+  };
+
+  const dropPin = async (lat, lng) => {
+    try {
+      const res = await api.createPin({ latitude: lat, longitude: lng, type: 'pothole', severity: 'Moderate', severityLevel: 2, source: 'map_drop' });
+      if (!res.success) return onToast(`⚠️ ${res.message}`);
+      setClickedCoords(null);
+      if (res.queued) return onToast(t('map.queued'));
+      pinStore.upsert(res.data);
+      setSelectedHazard(res.data);
+      onToast(res.merged ? t('report.merged') : t('map.added'));
+    } catch {
+      onToast(t('toast.notSent'));
+    }
+  };
+
   const selDist = sel ? distanceTo(sel) : null;
   const selMine = !!sel && isMyReport(pinKey(sel));
   const ctrlBtn = 'w-10 h-10 rounded-xl bg-white shadow-md border border-slate-200 flex items-center justify-center text-slate-700 active:scale-95';
@@ -406,7 +371,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
       {/* Filters */}
       <div className="absolute top-0 inset-x-0 z-[400] px-3 pt-3 pointer-events-none">
         <div className="flex gap-2 overflow-x-auto no-scrollbar pointer-events-auto">
-          {FILTERS.map(f => (
+          {FILTERS.filter(f => f.id !== 'mine' || counts.mine).map(f => (
             <button
               key={f.id}
               type="button"
@@ -425,7 +390,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
       {(!online || areaJob) && (
         <div role="status" className="absolute top-14 left-3 right-16 z-[400] bg-slate-900/85 text-white text-xs font-semibold rounded-xl px-3 py-2">
           {areaJob
-            ? `Saving map for offline… ${areaJob.done}/${areaJob.total}`
+            ? t('map.saving', { a: areaJob.done, b: areaJob.total })
             : t('map.offline')}
         </div>
       )}
@@ -438,26 +403,26 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
       {/* Map controls */}
       <div className={`absolute right-3 top-14 z-[400] flex flex-col gap-2 transition-opacity ${listOpen ? 'opacity-0 pointer-events-none' : ''}`}>
         {providerIds.length > 1 && (
-          <button type="button" aria-label={`Map style: ${provider.name}. Change`} className={ctrlBtn}
+          <button type="button" aria-label={t('a11y.style')} className={ctrlBtn}
             onClick={() => setMapType(cur => providerIds[(providerIds.indexOf(cur) + 1) % providerIds.length])}>
             <span aria-hidden="true" className="material-symbols-outlined text-[20px]">layers</span>
           </button>
         )}
         {provider.allowBulk && (
-          <button type="button" aria-label="Save this map area for offline use" className={ctrlBtn} onClick={saveArea} disabled={!!areaJob || !online}>
+          <button type="button" aria-label={t('a11y.save')} className={ctrlBtn} onClick={saveArea} disabled={!!areaJob || !online}>
             <span aria-hidden="true" className="material-symbols-outlined text-[20px]">download_for_offline</span>
           </button>
         )}
-        <button type="button" aria-label="Center on my location" className={ctrlBtn} onClick={handleRecenter}>
-          <span aria-hidden="true" className={`material-symbols-outlined text-[20px] ${gpsLocation ? 'text-[#1A73E8]' : 'text-slate-500'}`}>my_location</span>
+        <button type="button" aria-label={t('a11y.center')} className={ctrlBtn} onClick={handleRecenter}>
+          <span aria-hidden="true" className={`material-symbols-outlined text-[20px] ${gps.fix ? 'text-[#1A73E8]' : 'text-slate-500'}`}>my_location</span>
         </button>
         <div className="flex flex-col rounded-xl bg-white shadow-md border border-slate-200 overflow-hidden">
-          <button type="button" aria-label="Zoom in" className="w-10 h-10 flex items-center justify-center text-slate-700"
+          <button type="button" aria-label={t('a11y.zoomIn')} className="w-10 h-10 flex items-center justify-center text-slate-700"
             onClick={() => mapInstanceRef.current && mapInstanceRef.current.zoomIn()}>
             <span aria-hidden="true" className="material-symbols-outlined text-[20px]">add</span>
           </button>
           <div className="h-px bg-slate-200" />
-          <button type="button" aria-label="Zoom out" className="w-10 h-10 flex items-center justify-center text-slate-700"
+          <button type="button" aria-label={t('a11y.zoomOut')} className="w-10 h-10 flex items-center justify-center text-slate-700"
             onClick={() => mapInstanceRef.current && mapInstanceRef.current.zoomOut()}>
             <span aria-hidden="true" className="material-symbols-outlined text-[20px]">remove</span>
           </button>
@@ -472,7 +437,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
             <span aria-hidden="true" className="material-symbols-outlined text-[18px]">{listOpen ? 'expand_more' : 'list'}</span>
             {listOpen ? t('map.hideList') : t('map.nearby', { n: filteredPins.length })}
           </button>
-          <button type="button" onClick={() => onEmergencyReport && onEmergencyReport()}
+          <button type="button" onClick={onReport}
             className="h-11 px-4 rounded-2xl bg-[#EA4335] text-white shadow-lg font-bold text-sm flex items-center gap-1.5 active:scale-95">
             <span aria-hidden="true" className="material-symbols-outlined text-[20px]">add_a_photo</span> {t('map.report')}
           </button>
@@ -507,15 +472,15 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
                 <p className="text-xs text-slate-500 truncate">{sel.address || `${(+sel.latitude).toFixed(5)}, ${(+sel.longitude).toFixed(5)}`}</p>
                 <p className="text-xs text-slate-600 mt-0.5">
                   {sel.severity ? t(`sev.${sel.severity}`) : '—'}
-                  {sel.depthCm ? ` • ~${sel.depthCm} cm deep` : ''}
+                  {sel.depthCm ? ` • ${t('map.deep', { n: sel.depthCm })}` : ''}
                   {sel.createdAt ? ` • ${new Date(sel.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : ''}
                 </p>
               </div>
               <div className="text-right shrink-0">
-                <p className="text-lg font-extrabold text-slate-900 leading-none">{selDist != null ? formatDistance(selDist) : '—'}</p>
+                <p className="text-lg font-extrabold text-slate-900 leading-none">{formatDistance(selDist)}</p>
                 <p className="text-[10px] text-slate-500">{t('map.fromYou')}</p>
               </div>
-              <button type="button" aria-label="Close" className="-mr-1 -mt-1 w-8 h-8 flex items-center justify-center text-slate-500" onClick={() => setSelectedHazard(null)}>
+              <button type="button" aria-label={t('a11y.close')} className="-mr-1 -mt-1 w-8 h-8 flex items-center justify-center text-slate-500" onClick={() => setSelectedHazard(null)}>
                 <span aria-hidden="true" className="material-symbols-outlined text-[18px]">close</span>
               </button>
             </div>
@@ -523,11 +488,14 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
             <div className="flex items-center gap-3 text-xs text-slate-600">
               <span>{t('map.confirmed', { n: sel.confirmations || 0 })}</span>
               <span>{t('map.disputed', { n: sel.rejections || 0 })}</span>
-              {(sel.reportCount || 0) > 1 && <span><b>{sel.reportCount}</b> reports</span>}
+              {(sel.reportCount || 0) > 1 && <span>{t('map.reports', { n: sel.reportCount })}</span>}
               {sel.hasPhoto && (
                 <a href={api.getPhotoUrl(pinKey(sel))} target="_blank" rel="noreferrer" className="ml-auto text-[#1A73E8] font-semibold">{t('map.viewPhoto')}</a>
               )}
             </div>
+
+            {sel.contentHidden && <p className="text-xs text-slate-600">{t('flag.hidden')}</p>}
+            {sel.description && <p className="text-sm text-slate-700 bg-slate-50 rounded-xl px-3 py-2 break-words">{sel.description}</p>}
 
             {/* Your own report: delete it instead of voting on it */}
             {selMine ? (confirmDeleteId === pinKey(sel) ? (
@@ -548,16 +516,23 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
               </button>
             )) : (
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => handleVote('up')} disabled={votedIds.has(pinKey(sel))}
+              <button type="button" onClick={() => handleVote('confirm')} disabled={votedIds.has(pinKey(sel))}
                 className="h-10 rounded-xl bg-[#1A73E8] text-white text-sm font-bold flex items-center justify-center gap-1.5 disabled:opacity-50">
                 <span aria-hidden="true" className="material-symbols-outlined text-[18px]">thumb_up</span> {t('map.stillThere')}
               </button>
-              <button type="button" onClick={() => handleVote('down')} disabled={votedIds.has(pinKey(sel))}
+              <button type="button" onClick={() => handleVote('reject')} disabled={votedIds.has(pinKey(sel))}
                 className="h-10 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold flex items-center justify-center gap-1.5 disabled:opacity-50">
                 <span aria-hidden="true" className="material-symbols-outlined text-[18px]">thumb_down</span> {t('map.notThere')}
               </button>
             </div>
             )}
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+              <button type="button" onClick={share} className="h-9 text-[#1A73E8] flex items-center gap-1"><span aria-hidden="true" className="material-symbols-outlined text-[18px]">share</span> {t('share.button')}</button>
+              {!selMine && (sel.hasPhoto || sel.description) && (confirmFlag
+                ? <button type="button" onClick={flagContent} className="h-9 px-3 rounded-xl bg-red-600 text-white">{t('flag.send')}</button>
+                : <button type="button" onClick={() => setConfirmFlag(true)} className="h-9 text-slate-600 flex items-center gap-1"><span aria-hidden="true" className="material-symbols-outlined text-[18px]">flag</span> {t('flag.button')}</button>)}
+            </div>
+            {confirmFlag && <p role="alert" className="text-xs text-slate-700">{t('flag.confirm')}</p>}
           </div>
         )}
 
@@ -577,7 +552,7 @@ export default function MapScreen({ onEmergencyReport, onToast, focusedPin }) {
                   <span className="block text-[11px] text-slate-500 truncate">{p.address || `${(+p.latitude).toFixed(4)}, ${(+p.longitude).toFixed(4)}`}</span>
                 </span>
                 <span className="text-right shrink-0">
-                  <span className="block text-sm font-extrabold text-slate-800">{p._dist != null ? formatDistance(p._dist) : '—'}</span>
+                  <span className="block text-sm font-extrabold text-slate-800">{formatDistance(p._dist)}</span>
                   <span className={`block text-[10px] font-bold uppercase ${p.status === 'verified' ? 'text-emerald-600' : p.status === 'flagged' ? 'text-red-600' : p.status === 'faded' ? 'text-slate-500' : 'text-amber-600'}`}>{t(`status.${p.status || 'unverified'}`)}</span>
                 </span>
               </button>

@@ -1,668 +1,237 @@
-// ============================================================================
-// RoadBump Sensor & ML Impact Classification Engine
-// 100Hz Accelerometer + High-Pass Filter + Waveform ML Classifier + Consensus
-// ============================================================================
-
+// Motion sensor -> bump detection -> automatic report, plus the app's sounds, speech and
+// vibration.
 import { api } from '../api';
 import { loadHazardModel, classifyWindow } from '../ml/hazardClassifier';
+import { MotionFilter, Consensus, ShakeDetector, severityFromPeak } from '../utils/motion';
+import { nativeSpeak } from '../utils/nativeBridge';
 import { t, speechLang } from '../i18n';
+import { location } from './location';
 
-// ---- geo helpers (shared with HUD via export) ----
-export function distanceMeters(lat1, lng1, lat2, lng2) {
-  const R = 6371000;
-  const r = d => (d * Math.PI) / 180;
-  const a = Math.sin(r(lat2 - lat1) / 2) ** 2 +
-    Math.cos(r(lat1)) * Math.cos(r(lat2)) * Math.sin(r(lng2 - lng1) / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
-
-export function bearingDegrees(lat1, lng1, lat2, lng2) {
-  const r = d => (d * Math.PI) / 180;
-  const y = Math.sin(r(lng2 - lng1)) * Math.cos(r(lat2));
-  const x = Math.cos(r(lat1)) * Math.sin(r(lat2)) - Math.sin(r(lat1)) * Math.cos(r(lat2)) * Math.cos(r(lng2 - lng1));
-  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
-}
-
-// Smallest angle between two headings, 0..180
-export function headingDiff(a, b) {
-  const d = Math.abs(((a - b) % 360 + 540) % 360 - 180);
-  return d;
-}
-
-// Same-direction rule from the plan: hazards reported by traffic going the
-// other way (heading differs by >= 45 degrees) are not ours.
-export function sameDirection(userHeading, pinHeading, toleranceDeg = 45) {
-  if (userHeading == null || pinHeading == null) return true; // unknown -> don't filter
-  return headingDiff(userHeading, pinHeading) < toleranceDeg;
-}
+const WINDOW = 50;            // half a second
+const COOLDOWN_MS = 1500;
+const WARM_UP_MS = 2500;      // the first readings after start are unreliable
+const NOTIFY_MS = 100;        // screens need 10 updates a second, not 100
+const PATTERNS = { 1: [80], 2: [120, 80, 120], 3: [200, 100, 200, 100, 200], 4: [400, 100, 400, 100, 400, 100, 400] };
 
 class SensorEngine {
   constructor() {
     this.listeners = new Set();
-    this.isActive = false;
-    this.useRealHardware = false;
-
-    // DSP Configuration
-    this.config = {
-      sampleRateHz: 100,
-      thresholdG: 0.35,      // RMS (g) that wakes the ML classifier on a 0.5s window
-      minConfidence: 0.6,    // below this the ML result is ignored
-      minWindowMs: 40,       // Minimum duration
-      speedGateKmH: 10.0,    // automatic reports only while moving at least this fast (GPS)
-      highPassAlpha: 0.85,   // High-pass filter coefficient for gravity reject
-      shakeThreshold: 4.5,   // Sensitive hand shake trigger (m/s²)
-      shakeThresholdG: 0.35, // deviation from 1G needed on 3 consecutive samples
-      quietHours: false,
-      nightFlash: true
-    };
-
-    // Telemetry State
-    this.state = {
-      rawX: 0,
-      rawY: 0,
-      rawZ: 9.8,
-      filteredZ: 0,
-      currentRms: 0.28,
-      peakRms: 0.35,
-      speed: 0,
-      gpsFix: false,        // true only after a real GPS position arrives
-      accuracy: null,
-      latitude: 17.440081,
-      longitude: 78.348915,
-      locationName: 'HITEC City, Hyderabad',
-      lastClassification: null,
-      consensusCount: 0,
-      hardwareAvailable: false,
-      heading: null
-    };
-
-    // Waveform Ring Buffer (50 samples = 0.5s at 100Hz)
-    this.bufferSize = 50;
-    this.waveformBuffer = new Array(this.bufferSize).fill(0);
-    this.lastGravityZ = 9.8;
-
-    // Consensus history (need 2 of 3 windows to agree)
-    this.consensusHistory = [];
-    this.lastTriggerTime = 0;
-
-    // Audio Context for Edge Alarms
-    this.audioCtx = null;
+    this.config = { thresholdG: 0.35, minConfidence: 0.6, speedGateKmH: 10, voiceAlerts: true, quietStart: 22, quietEnd: 5 };
+    this.state = { hardwareAvailable: false, currentRms: 0, peakRms: 0, lastClassification: null };
+    this.waveformBuffer = new Array(WINDOW).fill(0);
+    this.filter = new MotionFilter();
+    this.consensus = new Consensus();
+    this.shake = new ShakeDetector();
+    this.captures = [];
+    this.lastTrigger = 0;
+    this.lastNotify = 0;
+    this.onMotion = this.onMotion.bind(this);
   }
 
-  // Initialize and request hardware permissions (Android Chrome & Capacitor)
-  async init() {
-    if (typeof window === 'undefined') return;
+  // Safe to call from every screen: the sensor is attached once
+  init() {
+    if (this.started || typeof window === 'undefined') return;
+    this.started = true;
     loadHazardModel();
-
-    // Check if DeviceMotionEvent exists
-    if ('DeviceMotionEvent' in window) {
-      if (typeof DeviceMotionEvent.requestPermission === 'function') {
-        try {
-          const permission = await DeviceMotionEvent.requestPermission();
-          if (permission === 'granted') {
-            this.bindMotionListener();
-          }
-        } catch (e) {
-          console.warn('Motion permission request failed, using web event:', e);
-          this.bindMotionListener();
-        }
-      } else {
-        this.bindMotionListener();
-      }
-    }
-
-    // Geolocation
-    if (navigator.geolocation) {
-      navigator.geolocation.watchPosition(
-        (pos) => {
-          this.updateHeading(pos.coords);
-          this.state.latitude = pos.coords.latitude;
-          this.state.longitude = pos.coords.longitude;
-          this.state.accuracy = pos.coords.accuracy;
-          this.state.gpsFix = true;
-          if (pos.coords.speed !== null && !isNaN(pos.coords.speed)) {
-            this.state.speed = Math.max(0, pos.coords.speed * 3.6); // m/s to km/h
-          }
-        },
-        (err) => console.log('Geolocation note:', err.message),
-        { enableHighAccuracy: true, maximumAge: 2000, timeout: 5000 }
-      );
-    }
+    location.start();
+    if (!('DeviceMotionEvent' in window)) return;
+    // Some browsers ask first. Listen either way: without permission simply nothing arrives.
+    if (typeof DeviceMotionEvent.requestPermission === 'function') DeviceMotionEvent.requestPermission().catch(() => {});
+    this.readyAt = performance.now() + WARM_UP_MS;
+    window.addEventListener('devicemotion', this.onMotion, { passive: true });
   }
 
-  // Direction of travel (degrees from north). Uses GPS heading when moving,
-  // otherwise the bearing between successive fixes at least 8m apart.
-  updateHeading(coords) {
-    const moving = coords.speed != null && coords.speed > 1.0;
-    if (moving && coords.heading != null && !isNaN(coords.heading)) {
-      this.state.heading = coords.heading;
-      this.headingAnchor = { lat: coords.latitude, lng: coords.longitude };
+  onMotion(e) {
+    const a = e.accelerationIncludingGravity;
+    if (!a || a.x === null || a.y === null || a.z === null) return;
+    if (Math.hypot(a.x, a.y, a.z) < 1) return; // empty reading during start-up
+    this.state.hardwareAvailable = true;
+    if (this.simulating) return;
+    const now = performance.now();
+    const samples = this.filter.push(a.x, a.y, a.z, now);
+    if (now < this.readyAt) return;
+    if (this.shake.push(a.x, a.y, a.z, this.filter.up, now)) this.emitEvent('quickReport', { reason: 'shake' });
+    for (const g of samples) this.addSample(g);
+  }
+
+  addSample(g) {
+    const buf = this.waveformBuffer;
+    buf.shift();
+    buf.push(g);
+    let sum = 0;
+    for (const v of buf) sum += v * v;
+    const rms = Math.sqrt(sum / WINDOW);
+    this.state.currentRms = rms;
+    this.state.peakRms = Math.max(rms, this.state.peakRms * 0.999);
+
+    if (this.consensus.active) {
+      this.peak = Math.max(this.peak, Math.abs(g));
+      const vote = this.consensus.step(() => classifyWindow(buf), this.config.minConfidence);
+      if (vote !== undefined) this.finish(vote);
+    } else if (rms >= this.config.thresholdG && Date.now() - this.lastTrigger > COOLDOWN_MS) {
+      this.lastTrigger = Date.now();
+      this.peak = Math.max(...buf.map(Math.abs));
+      this.consensus.begin();
+    }
+    this.notify();
+  }
+
+  // The bump is over: keep it for training, then report it if it was one and we are driving
+  finish(vote) {
+    const speedKmh = location.state.fix ? location.state.speedKmh : null;
+    const severity = severityFromPeak(this.peak);
+    const shown = vote || classifyWindow(this.waveformBuffer);
+    if (shown) {
+      this.state.lastClassification = {
+        type: shown.type, confidence: +shown.confidence.toFixed(2), probabilities: shown.probabilities, ignored: !vote,
+        severity: severity.label, severityLevel: severity.level, peakG: +this.peak.toFixed(2), timestamp: new Date().toISOString()
+      };
+    }
+    if (this.simulating) {
+      if (vote) this.playAlertTone(vote.type, severity.level);
       return;
     }
-    const a = this.headingAnchor;
-    if (!a) {
-      this.headingAnchor = { lat: coords.latitude, lng: coords.longitude };
-      return;
-    }
-    if (distanceMeters(a.lat, a.lng, coords.latitude, coords.longitude) >= 8) {
-      this.state.heading = bearingDegrees(a.lat, a.lng, coords.latitude, coords.longitude);
-      this.headingAnchor = { lat: coords.latitude, lng: coords.longitude };
-    }
-  }
-
-  bindMotionListener() {
-    // Sensors deliver zero/partial readings for a moment after the listener is
-    // attached, which looked like a 1G "shake" and filed a fake report on launch.
-    // Ignore a warm-up period, skip invalid samples, and require the spike to
-    // persist across several consecutive samples.
-    this.motionStartTime = Date.now();
-    this.shakeStreak = 0;
-    this.lastShakeTime = 0;
-    this.lastAccX = 0;
-    this.lastAccY = 0;
-    this.lastAccZ = 9.8;
-
-    window.addEventListener('devicemotion', (event) => {
-      const acc = event.acceleration;
-      const accWithG = event.accelerationIncludingGravity;
-      if (!acc && !accWithG) return;
-
-      this.state.hardwareAvailable = true;
-      this.useRealHardware = true;
-
-      // 1. Hardware acceleration including gravity (present on 100% of Android/iOS devices)
-      const gx = (accWithG && accWithG.x !== null) ? accWithG.x : 0;
-      const gy = (accWithG && accWithG.y !== null) ? accWithG.y : 0;
-      const gz = (accWithG && accWithG.z !== null) ? accWithG.z : 9.8;
-      const magG = Math.sqrt(gx * gx + gy * gy + gz * gz);
-      // A resting phone always reads ~9.8 m/s^2; far below that is a bogus/startup sample
-      if (magG < 4) return;
-      const totalG = magG / 9.80665;
-      const deltaG = Math.abs(totalG - 1.0); // 0 at rest, >0.22 on any hand shake
-
-      // 2. Linear acceleration (if provided by OS hardware sensor fusion)
-      let linG = 0;
-      if (acc && (acc.x !== null || acc.y !== null || acc.z !== null)) {
-        const lx = acc.x || 0;
-        const ly = acc.y || 0;
-        const lz = acc.z || 0;
-        const magLin = Math.sqrt(lx * lx + ly * ly + lz * lz);
-        linG = magLin / 9.80665;
-      }
-
-      // Shake score: deviation from Earth gravity OR linear acceleration spike
-      const shakeScore = Math.max(deltaG, linG);
-      const now = Date.now();
-
-      // Hand shake detection with 1200ms debounce (threshold 0.22G deviation from resting state)
-      const warmedUp = now - this.motionStartTime > 2500;
-      this.shakeStreak = shakeScore >= this.config.shakeThresholdG ? this.shakeStreak + 1 : 0;
-      if (warmedUp && document.visibilityState === 'visible' &&
-          this.shakeStreak >= 3 && (now - this.lastShakeTime > 1500)) {
-        this.lastShakeTime = now;
-        this.shakeStreak = 0;
-        console.log(`📱 Physical Phone Shake Detected! Deviation: ${shakeScore.toFixed(2)}G`);
-        if (this.passesSpeedGate('shake')) this.triggerShakeHazard(Math.max(1.05, 1.0 + shakeScore * 1.5));
-      }
-
-      // Feed into DSP for live oscilloscope animation
-      const x = (acc && acc.x !== null) ? acc.x : gx;
-      const y = (acc && acc.y !== null) ? acc.y : gy;
-      const z = (acc && acc.z !== null) ? acc.z : gz;
-      this.processRawSample(x, y, z);
-    }, { passive: true });
-  }
-
-  // Automatic detections only count while travelling; handling the phone at a
-  // desk or in your hand must not file reports. The HUD's TAP button bypasses this.
-  passesSpeedGate(kind) {
-    const gate = this.config.speedGateKmH || 0;
-    if (gate <= 0 || (this.state.gpsFix && this.state.speed >= gate)) return true;
     const now = Date.now();
-    if (!this.lastGateNotice || now - this.lastGateNotice > 8000) {
-      this.lastGateNotice = now;
-      window.dispatchEvent(new CustomEvent('roadbump:detectionIgnored', {
-        detail: { kind, speed: this.state.speed, gate, gpsFix: this.state.gpsFix }
-      }));
+    this.captures = [{
+      id: `${now}`, t: now, window: this.waveformBuffer.map(v => +v.toFixed(4)),
+      predicted: shown ? shown.type : null, speedKmh: speedKmh === null ? null : +speedKmh.toFixed(1)
+    }, ...this.captures].slice(0, 50);
+    this.emitEvent('captured', { count: this.captures.length });
+    if (vote && this.passesSpeedGate()) {
+      this.playAlertTone(vote.type, severity.level);
+      this.report(vote.type, severity, this.peak);
+    }
+  }
+
+  // Handling the phone at a desk or on foot must not file reports
+  passesSpeedGate() {
+    const l = location.state, gate = this.config.speedGateKmH;
+    if (l.fix && l.speedKmh >= gate) return true;
+    if (Date.now() - (this.lastGateNotice || 0) > 30000) {
+      this.lastGateNotice = Date.now();
+      this.emitEvent('detectionIgnored', { gate, gpsFix: l.fix });
     }
     return false;
   }
 
-  // Handle phone shake hazard registration
-  async triggerShakeHazard(intensity = 5.0) {
-    const peakG = +(Math.max(1.05, intensity / 8.0)).toFixed(2);
-    const severity = { level: 4, label: 'Critical' };
-    const type = 'pothole';
-
-    this.state.peakRms = peakG;
-    this.state.currentRms = peakG;
-    this.state.lastClassification = {
-      type,
-      confidence: 0.98,
-      severity: severity.label,
-      severityLevel: severity.level,
-      peakG,
-      timestamp: new Date().toISOString()
+  async report(type, severity, peakG) {
+    const l = location.state;
+    const payload = {
+      type, severity: severity.label, severityLevel: severity.level,
+      latitude: +l.latitude.toFixed(6), longitude: +l.longitude.toFixed(6),
+      speed: +l.speedKmh.toFixed(1), heading: l.heading === null ? null : Math.round(l.heading),
+      source: 'vehicle_sensor', description: `Detected by phone sensors (${peakG.toFixed(1)} g)`
     };
-
-    // Waveform visual burst
-    for (let i = 0; i < this.waveformBuffer.length; i++) {
-      this.waveformBuffer[i] = (i % 2 === 0 ? 1 : -1) * (peakG * (1 - i / this.waveformBuffer.length));
-    }
-
-    // Play alert sound tone
-    this.playAlertTone(type, severity.level);
-
-    // Vibrate device
-    if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      try { navigator.vibrate([180, 80, 180]); } catch (_) {}
-    }
-
-    const res = await this.dispatchAutoHazard(type, severity, peakG);
-    this.notify();
-    return res;
-  }
-
-  // DSP: High-pass filter & RMS computation per sample
-  processRawSample(x, y, z) {
-    this.state.rawX = x;
-    this.state.rawY = y;
-    this.state.rawZ = z;
-
-    // High-pass filter to remove 1g Earth gravity
-    // gravity_Z = alpha * gravity_Z + (1 - alpha) * raw_Z
-    this.lastGravityZ = this.config.highPassAlpha * this.lastGravityZ + (1 - this.config.highPassAlpha) * z;
-    const filteredZ = (z - this.lastGravityZ) / 9.80665; // Normalize to g units
-    this.state.filteredZ = filteredZ;
-
-    // Add to 50-sample ring buffer
-    this.waveformBuffer.shift();
-    this.waveformBuffer.push(filteredZ);
-
-    // Compute RMS energy over rolling window
-    let sumSquares = 0;
-    for (let i = 0; i < this.waveformBuffer.length; i++) {
-      sumSquares += this.waveformBuffer[i] * this.waveformBuffer[i];
-    }
-    const rms = Math.sqrt(sumSquares / this.waveformBuffer.length);
-    this.state.currentRms = rms;
-
-    if (rms > this.state.peakRms) {
-      this.state.peakRms = rms;
-    } else {
-      this.state.peakRms = Math.max(0.35, this.state.peakRms * 0.995);
-    }
-
-    // Check Trigger: RMS threshold if configured (otherwise shake listener handles trigger)
-    const now = Date.now();
-    // Training data: keep recent real (non-simulated) windows that crossed the detector level
-    if (!this.simulating && this.config.thresholdG > 0 && rms >= this.config.thresholdG && now - (this.lastCaptureTime || 0) > 1500) {
-      this.lastCaptureTime = now;
-      const ml = classifyWindow(this.waveformBuffer);
-      this.captures = [{
-        id: `${now}`,
-        t: now,
-        window: this.waveformBuffer.map(v => +v.toFixed(4)),
-        predicted: ml ? ml.type : null,
-        speedKmh: this.state.gpsFix ? +(this.state.speed || 0).toFixed(1) : null
-      }, ...(this.captures || [])].slice(0, 50);
-      this.emitEvent('captured', { count: this.captures.length });
-    }
-
-    if (this.config.thresholdG > 0 && rms >= this.config.thresholdG && (now - this.lastTriggerTime > 1500) &&
-        (this.simulating || this.passesSpeedGate('vibration'))) {
-      this.runMlInference(this.waveformBuffer, Math.max(1.0, rms));
-    }
-
-    this.notify();
-  }
-
-  // ==========================================================================
-  // ML Inference Classifier (Simulates Quantized INT8 4-Class TFLite model)
-  // Classes: 'pothole', 'speed-breaker', 'metal-plate', 'flat-road'
-  // ==========================================================================
-  runMlInference(buffer, peakG) {
-    // Feature Extraction from 0.5s (50-sample) waveform
-    let maxPeak = -Infinity;
-    let minTrough = Infinity;
-    let zeroCrossings = 0;
-    let positiveSpikes = 0;
-    let negativeSpikes = 0;
-
-    for (let i = 0; i < buffer.length; i++) {
-      const val = buffer[i];
-      if (val > maxPeak) maxPeak = val;
-      if (val < minTrough) minTrough = val;
-
-      if (i > 0 && ((buffer[i - 1] >= 0 && val < 0) || (buffer[i - 1] < 0 && val >= 0))) {
-        zeroCrossings++;
-      }
-      if (val > 1.4) positiveSpikes++;
-      if (val < -1.4) negativeSpikes++;
-    }
-
-    const peakToPeak = maxPeak - minTrough;
-    const asymmetry = Math.abs(maxPeak) / (Math.abs(minTrough) + 0.001);
-
-    // Trained 4-class model (ml/train_classifier.py); rules below are the fallback
-    const ml = classifyWindow(buffer);
-    let predictedClass = 'pothole';
-    let confidence = 0.96;
-
-    if (ml) {
-      this.lastTriggerTime = Date.now();
-      if (ml.type === 'flat-road' || ml.confidence < this.config.minConfidence) {
-        this.state.lastClassification = {
-          type: ml.type, confidence: +ml.confidence.toFixed(2), ignored: true,
-          probabilities: ml.probabilities, timestamp: new Date().toISOString()
-        };
-        return;
-      }
-      predictedClass = ml.type;
-      confidence = ml.confidence;
-    } else if (zeroCrossings > 12 && peakToPeak > 2.0) {
-      predictedClass = 'metal-plate';
-      confidence = 0.92;
-    } else if (asymmetry < 1.4 && zeroCrossings <= 6 && peakG < 1.4) {
-      predictedClass = 'speed-breaker';
-      confidence = 0.91;
-    } else {
-      predictedClass = 'pothole';
-      confidence = 0.96;
-    }
-
-    this.lastTriggerTime = Date.now();
-    const severity = this.calculateSeverity(Math.max(1.0, peakG * 3), this.state.speed);
-
-    this.state.lastClassification = {
-      type: predictedClass,
-      confidence: +(confidence.toFixed(2)),
-      probabilities: ml ? ml.probabilities : undefined,
-      model: ml ? `mlp (${ml.modelSource})` : 'rules',
-      severity: severity.label,
-      severityLevel: severity.level,
-      peakG: +(Math.max(1.0, peakG).toFixed(2)),
-      timestamp: new Date().toISOString()
-    };
-
-    // Play alert chime and emit dispatch immediately to backend & peer phones
-    this.playAlertTone(predictedClass, severity.level);
-    this.dispatchAutoHazard(predictedClass, severity, Math.max(1.0, peakG));
-    this.consensusHistory = [];
-  }
-
-  // Severity Scorer (Normalizes impact by vehicle speed)
-  calculateSeverity(peakG, speedKmH) {
-    const speed = Math.max(15, speedKmH);
-    const speedFactor = Math.sqrt(speed / 30);
-    const normalizedImpact = peakG * speedFactor;
-
-    if (normalizedImpact >= 3.6 || peakG >= 3.4) {
-      return { level: 4, label: 'Critical' };
-    } else if (normalizedImpact >= 2.6 || peakG >= 2.4) {
-      return { level: 3, label: 'Severe' };
-    } else if (normalizedImpact >= 1.8) {
-      return { level: 2, label: 'Moderate' };
-    }
-    return { level: 1, label: 'Minor' };
-  }
-
-  ensureAudioUnlocked() {
     try {
-      if (!this.audioCtx) {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) this.audioCtx = new AudioCtx();
-      }
-      if (this.audioCtx && this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume();
-      }
+      const res = await api.createPin(payload);
+      if (res.success) this.emitEvent('autoHazardDetected', { ...payload, pin: res.data, queued: !!res.queued });
     } catch (e) {
-      // ignore
+      console.warn('Automatic report failed:', e.message);
     }
   }
 
-  // Quiet hours: 22:00-05:00 local time (or forced on via config.quietHours)
+  // Sensor check: feed a made-up bump through the real detector. Never reported.
+  simulatePattern(type) {
+    if (this.simulating) return;
+    this.simulating = true;
+    this.lastTrigger = 0;
+    this.waveformBuffer.fill(0);
+    const before = this.state.lastClassification;
+    const shape = {
+      pothole: i => (i < 10 ? -1.1 * Math.sin((Math.PI * i) / 10) : 2.4 * Math.exp(-(i - 10) * 0.24) * Math.cos(2 * Math.PI * 0.11 * (i - 10))),
+      'speed-breaker': i => (i < 34 ? 1.1 * Math.sin((2 * Math.PI * i) / 34) * Math.sqrt(Math.sin((Math.PI * i) / 34)) : 0),
+      'metal-plate': i => (i < 26 ? 1.7 * Math.exp(-i * 0.07) * Math.sin(2 * Math.PI * 0.28 * i) : 0)
+    }[type] || (() => 0);
+    let i = 0;
+    const timer = setInterval(() => {
+      for (let k = 0; k < 4 && i < 100; k++, i++) this.addSample(shape(i) + (Math.random() - 0.5) * 0.08);
+      if (i < 100) return;
+      clearInterval(timer);
+      if (this.state.lastClassification === before) this.finish(null); // too weak to start the detector
+      this.simulating = false;
+      this.waveformBuffer.fill(0);
+    }, 40);
+  }
+
+  // ---- Sound, speech, vibration ----
   // quietStart/quietEnd are hours (0-23); quietStart === null turns quiet hours off
   isQuietHours(date = new Date()) {
-    if (this.config.quietHours === true) return true;
-    const { quietStart = 22, quietEnd = 5 } = this.config;
-    if (quietStart === null || quietStart === undefined) return false;
+    const { quietStart: s, quietEnd: e } = this.config;
+    if (s === null || s === undefined) return false;
     const h = date.getHours();
-    return quietStart > quietEnd ? (h >= quietStart || h < quietEnd) : (h >= quietStart && h < quietEnd);
+    return s > e ? h >= s || h < e : h >= s && h < e;
   }
 
-  // Distinct vibration pattern per severity: 1 Minor, 2 Moderate, 3 Severe, 4+ Critical
   vibrateForSeverity(level = 3) {
-    if (typeof navigator === 'undefined' || !navigator.vibrate) return;
-    const patterns = {
-      1: [80],
-      2: [120, 80, 120],
-      3: [200, 100, 200, 100, 200],
-      4: [400, 100, 400, 100, 400, 100, 400]
-    };
-    const lvl = Math.max(1, Math.min(4, Math.round(level) || 3));
-    try { navigator.vibrate(patterns[lvl]); } catch { /* unsupported */ }
+    try { navigator.vibrate?.(PATTERNS[Math.max(1, Math.min(4, Math.round(level) || 3))]); } catch { /* unsupported */ }
   }
 
-  // Spoken warning: "Pothole ahead, 50 meters". Silent during quiet hours.
+  // "Pothole ahead, 50 meters". Returns false when nothing will be spoken.
   speakAlert(type = 'pothole', distanceM = null) {
     if (this.isQuietHours() || this.config.voiceAlerts === false) return false;
-    if (typeof window === 'undefined' || !window.speechSynthesis) return false;
-    const name = t(`type.${type}`) === `type.${type}` ? t('type.hazard') : t(`type.${type}`);
-    const text = distanceM != null ? t('voice.ahead', { type: name, m: Math.max(5, Math.round(distanceM / 5) * 5) }) : t('voice.aheadShort', { type: name });
-    try {
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = speechLang();
-      u.rate = 1.05;
-      window.speechSynthesis.speak(u);
-      return true;
-    } catch {
-      return false;
-    }
+    const key = ['pothole', 'speed-breaker', 'metal-plate'].includes(type) ? type : 'hazard';
+    const name = t(`type.${key}`);
+    const text = distanceM != null ? t('voice.ahead', { type: name, m: Math.max(10, Math.round(distanceM / 10) * 10) }) : t('voice.aheadShort', { type: name });
+    if (nativeSpeak(text, speechLang(), () => this.playAlertTone(type))) return true; // Android's WebView has no speech of its own
+    if (!window.speechSynthesis) return false;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = speechLang();
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(u);
+    return true;
   }
 
-  // Audio tone generation via Web Audio API (zero external mp3 dependencies)
-  playAlertTone(type, level = 3) {
-    if (this.isQuietHours()) {
-      // Quiet hours: no sound, haptics + screen flash only
-      this.vibrateForSeverity(level);
-      window.dispatchEvent(new CustomEvent('roadbump:flash', { detail: { reason: 'quiet-hours' } }));
-      return;
-    }
+  // steps: [wave, startHz, endHz, startS, lengthS, volume]
+  play(steps, level) {
+    this.vibrateForSeverity(level);
+    if (this.isQuietHours()) return this.emitEvent('flash', { reason: 'quiet-hours' });
     try {
-      this.ensureAudioUnlocked();
-      if (!this.audioCtx) {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) this.audioCtx = new AudioCtx();
-      }
-
-      const ctx = this.audioCtx;
-      if (!ctx) return;
-
-      const runSound = () => {
-        try {
-          const now = ctx.currentTime;
-          const gain = ctx.createGain();
-          gain.connect(ctx.destination);
-
-          if (type === 'pothole') {
-            // Rapid exponential high-pitch warning drop (880Hz -> 360Hz)
-            const osc = ctx.createOscillator();
-            osc.type = 'triangle';
-            osc.frequency.setValueAtTime(880, now);
-            osc.frequency.exponentialRampToValueAtTime(360, now + 0.28);
-            gain.gain.setValueAtTime(0.85, now);
-            gain.gain.linearRampToValueAtTime(0.01, now + 0.32);
-            osc.connect(gain);
-            osc.start(now);
-            osc.stop(now + 0.33);
-          } else if (type === 'speed-breaker') {
-            // Dual harmonic chime (520Hz & 660Hz)
-            const osc1 = ctx.createOscillator();
-            const osc2 = ctx.createOscillator();
-            osc1.type = 'sine';
-            osc2.type = 'sine';
-            osc1.frequency.setValueAtTime(520, now);
-            osc2.frequency.setValueAtTime(660, now + 0.12);
-            gain.gain.setValueAtTime(0.75, now);
-            gain.gain.linearRampToValueAtTime(0.01, now + 0.38);
-            osc1.connect(gain);
-            osc2.connect(gain);
-            osc1.start(now);
-            osc1.stop(now + 0.40);
-            osc2.start(now + 0.12);
-            osc2.stop(now + 0.40);
-          } else {
-            // Metallic sawtooth warning buzz (420Hz)
-            const osc = ctx.createOscillator();
-            osc.type = 'sawtooth';
-            osc.frequency.setValueAtTime(420, now);
-            gain.gain.setValueAtTime(0.7, now);
-            gain.gain.linearRampToValueAtTime(0.01, now + 0.25);
-            osc.connect(gain);
-            osc.start(now);
-            osc.stop(now + 0.26);
-          }
-        } catch (soundErr) {
-          console.warn('Sound synthesis error:', soundErr);
-        }
-      };
-
-      if (ctx.state === 'suspended') {
-        ctx.resume().then(runSound).catch(runSound);
-      } else {
-        runSound();
-      }
-
-      // Haptic Vibration (Physical Android device), pattern by severity
-      this.vibrateForSeverity(level);
-    } catch (e) {
-      console.warn('Audio tone note:', e);
-    }
-  }
-
-  // Automatic hazard dispatch to backend and MongoDB (Phone 1 -> Phone 2 real-time broadcast)
-  async dispatchAutoHazard(type = 'pothole', severity = { level: 4, label: 'Critical' }, peakG = 1.05) {
-    try {
-      const gVal = typeof peakG === 'number' ? peakG : 1.05;
-      // Never file reports from simulated/test signals or without a real position
-      if (this.simulating) return null;
-      if (!this.state.gpsFix) {
-        this.emitEvent('detectionIgnored', { kind: 'no-gps', speed: 0, gate: this.config.speedGateKmH, gpsFix: false });
-        return null;
-      }
-      const payload = {
-        type: type || 'pothole',
-        severity: severity?.label || 'Moderate',
-        severityLevel: severity?.level || 2,
-        latitude: +this.state.latitude.toFixed(6),
-        longitude: +this.state.longitude.toFixed(6),
-        speed: +(this.state.speed || 0).toFixed(1),
-        heading: this.state.heading != null ? Math.round(this.state.heading) : null,
-        source: 'vehicle_sensor',
-        gForce: `${gVal.toFixed(2)}G`,
-        description: `Detected by phone sensors (${gVal.toFixed(2)} g impact)`
-      };
-
-      const res = await api.createPin(payload);
-      if (res && res.success === false) return res;
-
-      // Notify local UI listeners
-      this.emitEvent('autoHazardDetected', {
-        ...payload,
-        id: res?.data?.id || res?.data?._id,
-        peakG: gVal
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return undefined;
+      this.audio = this.audio || new Ctx();
+      const ctx = this.audio;
+      const run = () => steps.forEach(([wave, from, to, start, len, volume]) => {
+        const at = ctx.currentTime + start, osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = wave;
+        osc.frequency.setValueAtTime(from, at);
+        osc.frequency.exponentialRampToValueAtTime(to, at + len);
+        gain.gain.setValueAtTime(volume, at);
+        gain.gain.linearRampToValueAtTime(0.01, at + len);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(at);
+        osc.stop(at + len);
       });
-      return res;
-    } catch (e) {
-      console.warn('Auto hazard dispatch failed, cached locally:', e);
-    }
+      if (ctx.state === 'suspended') ctx.resume().then(run, () => {}); else run();
+    } catch { /* no audio */ }
+    return undefined;
   }
 
-  // Direct 1-Tap 1.0G Demo Pothole Trigger (Phone 1 -> Phone 2 instant sync)
-  async triggerDemoPothole1G() {
-    console.log('⚡ Triggering 1.0G Demo Pothole Impact...');
-    const peakG = 1.05;
-    const severity = { level: 4, label: 'Critical' };
-    const type = 'pothole';
-
-    this.state.peakRms = peakG;
-    this.state.currentRms = peakG;
-    this.state.lastClassification = {
-      type,
-      confidence: 0.98,
-      severity: severity.label,
-      severityLevel: severity.level,
-      peakG,
-      timestamp: new Date().toISOString()
+  playAlertTone(type, level = 3) {
+    const tones = {
+      pothole: [['triangle', 880, 360, 0, 0.3, 0.85]],
+      'speed-breaker': [['sine', 520, 520, 0, 0.18, 0.75], ['sine', 660, 660, 0.16, 0.24, 0.75]]
     };
-
-    // Synthesize waveform burst in buffer for oscilloscope
-    for (let i = 0; i < this.waveformBuffer.length; i++) {
-      this.waveformBuffer[i] = (i % 2 === 0 ? 1 : -1) * (peakG * (1 - i / this.waveformBuffer.length));
-    }
-
-    this.playAlertTone(type, severity.level);
-    const res = await this.dispatchAutoHazard(type, severity, peakG);
-    this.notify();
-    return res;
+    this.play(tones[type] || [['sawtooth', 420, 420, 0, 0.25, 0.7]], level);
   }
 
-  // Simulate pattern directly into the ML pipeline (for demo/PC testing)
-  simulatePattern(type, customPeak = 2.8) {
-    const steps = 15;
-    let step = 0;
-    this.simulating = true; // test signal: classify and show, but never report
-
-    const interval = setInterval(() => {
-      step++;
-      let zVal = 0.2;
-
-      if (type === 'pothole') {
-        // Negative crater dip followed by violent rebound
-        if (step <= 3) zVal = -1.6;
-        else if (step <= 7) zVal = customPeak;
-        else zVal = 0.4;
-      } else if (type === 'speed-breaker') {
-        // Smooth sine wave
-        zVal = 1.3 * Math.sin((step / steps) * Math.PI);
-      } else if (type === 'metal-plate') {
-        // High frequency oscillation
-        zVal = 1.8 * Math.cos(step * 3.5);
-      } else {
-        zVal = 0.15;
-      }
-
-      this.processRawSample(
-        (Math.random() - 0.5) * 0.4,
-        (Math.random() - 0.5) * 0.4,
-        this.lastGravityZ + (zVal * 9.8)
-      );
-
-      if (step >= steps) {
-        clearInterval(interval);
-        setTimeout(() => { this.simulating = false; }, 1600);
-      }
-    }, 10);
+  playSiren(level) {
+    this.play([['sawtooth', 950, 620, 0, 0.18, 0.85], ['sawtooth', 620, 1020, 0.18, 0.22, 0.85]], level);
   }
 
-  // Listener management
-  subscribe(callback) {
-    this.listeners.add(callback);
-    return () => this.listeners.delete(callback);
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
   }
 
   notify() {
-    for (const cb of this.listeners) {
-      cb(this.state);
-    }
+    const now = Date.now();
+    if (now - this.lastNotify < NOTIFY_MS) return;
+    this.lastNotify = now;
+    this.listeners.forEach(fn => fn(this.state));
   }
 
   emitEvent(name, detail) {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(`roadbump:${name}`, { detail }));
-    }
+    window.dispatchEvent(new CustomEvent(`roadbump:${name}`, { detail }));
   }
 }
 

@@ -5,6 +5,9 @@ import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    /** The web app warns and reports by itself while it is on the screen. */
+    static volatile boolean visible = false;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         // Native RoadBump plugins must be registered before the bridge starts
@@ -12,6 +15,18 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(HazardServicePlugin.class);
         registerPlugin(PermissionsPlugin.class);
         super.onCreate(savedInstanceState);
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        visible = true;
+    }
+
+    @Override
+    public void onStop() {
+        visible = false;
+        super.onStop();
     }
 
     @Override

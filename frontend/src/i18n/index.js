@@ -1,3 +1,4 @@
+import { APP_STRINGS } from './app.js';
 // Minimal i18n: t('key', { n: 3 }) with English fallback.
 // Hindi and Telugu strings were machine-assisted; have a native speaker review
 // them before release (see PLAYSTORE_READINESS.md).
@@ -531,6 +532,10 @@ const STRINGS = {
     'civic.exportTitle': "RoadBump ప్రమాదాల ఎగుమతి"
   }
 };
+
+['en', 'hi', 'te'].forEach((lang, i) => {
+  for (const [key, texts] of Object.entries(APP_STRINGS)) STRINGS[lang][key] = texts[i];
+});
 
 let current = 'en';
 

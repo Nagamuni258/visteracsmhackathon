@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { sensorEngine } from '../services/sensorEngine';
 import { getModelInfo, loadHazardModel } from '../ml/hazardClassifier';
-import { loadSettings, saveSettings } from '../components/SettingsSheet';
+import { location } from '../services/location';
+import { useService } from '../components/ui';
 import { t } from '../i18n';
 import TrainingRecorder from '../components/TrainingRecorder';
 
@@ -27,14 +28,13 @@ function StatusRow({ ok, warn, label, value }) {
   );
 }
 
-export default function SensorScreen({ onToast }) {
-  const [state, setState] = useState(sensorEngine.state);
+export default function SensorScreen({ onToast, settings, onSettingsChange }) {
+  const gps = useService(location);
+  const [state, setState] = useState({ ...sensorEngine.state });
   const [model, setModel] = useState(getModelInfo());
-  const [settings, setSettings] = useState(loadSettings());
   const canvasRef = useRef(null);
 
   useEffect(() => {
-    sensorEngine.init();
     loadHazardModel().then(() => setModel(getModelInfo()));
     return sensorEngine.subscribe(s => setState({ ...s }));
   }, []);
@@ -74,15 +74,13 @@ export default function SensorScreen({ onToast }) {
   }, []);
 
   const setSensitivity = g => {
-    const next = { ...settings, thresholdG: g };
-    setSettings(next);
-    saveSettings(next);
+    onSettingsChange({ ...settings, thresholdG: g });
     onToast(t('sensor.sensSet', { level: t(`sensor.${SENSITIVITY.find(s => s.g === g)?.id}`) }));
   };
 
   const c = state.lastClassification;
   const probs = c && c.probabilities ? Object.entries(c.probabilities).sort((a, b) => b[1] - a[1]) : null;
-  const speed = state.gpsFix ? `${(state.speed || 0).toFixed(0)} km/h` : t('sensor.noFix');
+  const fast = gps.fix && gps.speedKmh >= settings.speedGateKmH;
 
   return (
     <div className="screen-top-safe screen-bottom-safe px-4 max-w-md mx-auto flex flex-col gap-4">
@@ -93,10 +91,10 @@ export default function SensorScreen({ onToast }) {
 
       <section className="bg-white rounded-3xl shadow-sm overflow-hidden">
         <StatusRow ok={state.hardwareAvailable} label={t('sensor.motion')} value={state.hardwareAvailable ? t('sensor.receiving') : t('sensor.waitingMove')} />
-        <StatusRow ok={state.gpsFix && state.accuracy <= 20} warn={state.gpsFix && state.accuracy > 20} label={t('sensor.gps')}
-          value={state.gpsFix ? `±${Math.round(state.accuracy)} m • ${speed}` : t('sensor.noFix')} />
-        <StatusRow ok={state.gpsFix && state.speed >= settings.speedGateKmH} warn={state.gpsFix && state.speed < settings.speedGateKmH}
-          label={t('sensor.autoReport')} value={state.gpsFix && state.speed >= settings.speedGateKmH ? t('sensor.active') : t('sensor.paused', { kmh: settings.speedGateKmH })} />
+        <StatusRow ok={gps.fix && gps.accuracy <= 20} warn={gps.fix && gps.accuracy > 20} label={t('sensor.gps')}
+          value={gps.fix ? `±${gps.accuracy} m • ${Math.round(gps.speedKmh)} km/h` : t('sensor.noFix')} />
+        <StatusRow ok={fast} warn={!fast}
+          label={t('sensor.autoReport')} value={fast ? t('sensor.active') : t('sensor.paused', { kmh: settings.speedGateKmH })} />
         <StatusRow ok={!!model} label={t('sensor.model')}
           value={model ? (model.dataSource === 'synthetic' ? t('sensor.modelSynthetic') : t('sensor.modelReal')) : t('sensor.loading')} />
       </section>

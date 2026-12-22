@@ -5,8 +5,11 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -18,11 +21,12 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.util.Iterator;
 import java.util.Map;
 
 /**
  * JS bridge for HazardDetectionService.
- *   start({ apiBase, deviceId, token })  stop()  isRunning()
+ *   start(config)  configure(config)  stop()  isRunning()  speak({ text, lang })  share({ title, text })
  *   addListener('hazard', cb)  -> { type, confidence, latitude, longitude }
  *   addListener('reportSaved', cb)  a report was accepted; collect its delete key
  *   getReportKeys() -> { keys: { pinId: deleteKey } }   removeReportKeys({ ids })
@@ -65,6 +69,54 @@ public class HazardServicePlugin extends Plugin {
         try { getContext().unregisterReceiver(receiver); } catch (Exception ignored) { }
     }
 
+    private void saveConfig(PluginCall call) {
+        SharedPreferences.Editor e = getContext().getSharedPreferences(HazardDetectionService.PREFS, Context.MODE_PRIVATE).edit()
+            .putString("apiBase", call.getString("apiBase", ""))
+            .putString("deviceId", call.getString("deviceId", "android-service"))
+            .putString("token", call.getString("token", ""))
+            .putBoolean("voice", Boolean.TRUE.equals(call.getBoolean("voice", true)))
+            .putInt("quietStart", call.getInt("quietStart", 22))
+            .putInt("quietEnd", call.getInt("quietEnd", 5))
+            .putString("speechLang", call.getString("speechLang", "en-IN"))
+            .putFloat("speedGateKmh", call.getDouble("speedGateKmh", 10.0).floatValue())
+            .putFloat("thresholdG", call.getDouble("thresholdG", 0.35).floatValue());
+        // Texts in the app's language: phrase_pothole, name_pothole, textTitle, ...
+        JSObject texts = call.getObject("texts", new JSObject());
+        for (Iterator<String> it = texts.keys(); it.hasNext(); ) {
+            String k = it.next();
+            e.putString(k, texts.optString(k));
+        }
+        e.apply();
+    }
+
+    /** Settings changed while the service is running; it reads them on every use. */
+    @PluginMethod
+    public void configure(PluginCall call) {
+        saveConfig(call);
+        call.resolve();
+    }
+
+    /** { text, lang } -> { spoken }: false when the phone has no voice for the language. */
+    @PluginMethod
+    public void speak(PluginCall call) {
+        new Handler(Looper.getMainLooper()).post(() ->
+            Speaker.get(getContext()).speak(call.getString("text", ""), call.getString("lang", "en-IN"), spoken -> {
+                JSObject r = new JSObject();
+                r.put("spoken", spoken);
+                call.resolve(r);
+            }));
+    }
+
+    /** Android's share menu: { title, text } */
+    @PluginMethod
+    public void share(PluginCall call) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, call.getString("title", ""))
+            .putExtra(Intent.EXTRA_TEXT, call.getString("text", ""));
+        getActivity().startActivity(Intent.createChooser(send, call.getString("title", "")));
+        call.resolve();
+    }
+
     @PluginMethod
     public void start(PluginCall call) {
         Context ctx = getContext();
@@ -79,11 +131,7 @@ public class HazardServicePlugin extends Plugin {
                 && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(getActivity(), new String[]{Manifest.permission.POST_NOTIFICATIONS}, 7102);
         }
-        ctx.getSharedPreferences(HazardDetectionService.PREFS, Context.MODE_PRIVATE).edit()
-            .putString("apiBase", call.getString("apiBase", ""))
-            .putString("deviceId", call.getString("deviceId", "android-service"))
-            .putString("token", call.getString("token", ""))
-            .apply();
+        saveConfig(call);
         ContextCompat.startForegroundService(ctx, new Intent(ctx, HazardDetectionService.class));
         JSObject r = new JSObject();
         r.put("running", true);

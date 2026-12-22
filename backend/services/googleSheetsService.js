@@ -77,32 +77,32 @@ function removeLocalSheetsRecord(reportId) {
  */
 async function uploadReportToGoogleSheets(pdfBuffer, metadata, config = {}) {
   const reportId = metadata.pinId || metadata.id || `RB-${Date.now()}`;
-  const lat = metadata.latitude || metadata.location?.latitude || 17.3236;
-  const lng = metadata.longitude || metadata.location?.longitude || 78.5353;
+  const lat = metadata.latitude ?? metadata.location?.latitude ?? 0;
+  const lng = metadata.longitude ?? metadata.location?.longitude ?? 0;
   const mapsLink = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
 
   const sheetRow = {
     reportId: reportId,
     timestamp: metadata.timestamp || new Date().toISOString(),
     hazardType: (metadata.hazardType || metadata.type || 'pothole').toUpperCase(),
-    severity: metadata.severity || 'Critical',
-    severityLevel: metadata.severityLevel || 4,
-    status: (metadata.status || 'verified').toUpperCase(),
+    severity: metadata.severity || null,
+    severityLevel: metadata.severityLevel || null,
+    status: (metadata.status || 'provisional').toUpperCase(),
     latitude: lat,
     longitude: lng,
     googleMapsUrl: mapsLink,
-    address: metadata.address || `Hyderabad Corridor [${lat.toFixed(4)}°, ${lng.toFixed(4)}°]`,
-    ward: metadata.ward || 'Ward #104 GHMC West',
+    address: metadata.address || `${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}`,
+    ward: metadata.ward || null,
     confirmations: metadata.confirmations || 1,
     rejections: metadata.rejections || 0,
     speed: metadata.speed || 0,
     source: metadata.source || 'camera_citizen',
-    reporterId: metadata.reporterId || 'citizen-cam-104',
-    depthCm: metadata.depthCm || 12.0,
+    reporterId: metadata.reporterId || null,
+    depthCm: metadata.depthCm || null,
     photoUrl: metadata.photoUrl || null,
-    civicStatus: metadata.civicStatus || 'dispatched',
+    civicStatus: metadata.civicStatus || 'pending',
     pdfSizeKb: pdfBuffer ? Math.round(pdfBuffer.length / 1024) : 0,
-    pdfDownloadUrl: `http://localhost:5000/api/pins/${reportId}/report`
+    pdfDownloadUrl: `${process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:5000'}/api/pins/${reportId}/report`
   };
 
   // Always cache locally so reports are available immediately

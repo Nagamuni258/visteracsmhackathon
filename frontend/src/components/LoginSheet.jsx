@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { api } from '../api';
+import { t } from '../i18n';
 
 // Phone + OTP sign-in sheet. `required` hides the "continue as guest" option.
 export default function LoginSheet({ required = false, onClose, onSignedIn, onToast }) {
@@ -15,12 +16,12 @@ export default function LoginSheet({ required = false, onClose, onSignedIn, onTo
     setError('');
     try {
       const res = await api.requestOtp(phone);
-      if (!res.success) return setError(res.message || 'Could not send code');
+      if (!res.success) return setError(res.message || t('login.failed'));
       setDevCode(res.devCode || null);
       setStep('code');
-      onToast && onToast(`📲 ${res.message}`);
+      onToast && onToast(t('login.sent'));
     } catch {
-      setError('Server unreachable. Check your connection.');
+      setError(t('toast.notSent'));
     } finally {
       setBusy(false);
     }
@@ -31,10 +32,10 @@ export default function LoginSheet({ required = false, onClose, onSignedIn, onTo
     setError('');
     try {
       const res = await api.verifyOtp(phone, code);
-      if (!res.success) return setError(res.message || 'Wrong code');
+      if (!res.success) return setError(res.message || t('login.failed'));
       onSignedIn && onSignedIn(res.user);
     } catch {
-      setError('Server unreachable. Check your connection.');
+      setError(t('toast.notSent'));
     } finally {
       setBusy(false);
     }
@@ -43,14 +44,14 @@ export default function LoginSheet({ required = false, onClose, onSignedIn, onTo
   return (
     <div className="fixed inset-0 z-[200] bg-black/40 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="login-title">
       <div className="w-full max-w-md bg-[#EEF2F7] rounded-t-3xl sm:rounded-3xl p-6 pb-safe shadow-2xl">
-        <h2 id="login-title" className="text-lg font-extrabold text-[#1E293B]">Sign in with your phone</h2>
+        <h2 id="login-title" className="text-lg font-extrabold text-[#1E293B]">{t('login.title')}</h2>
         <p className="text-sm text-slate-500 mt-1">
-          Verified reporters keep the map free of spam. Your number is never shown to anyone.
+          {t('login.body')}
         </p>
 
         {step === 'phone' ? (
           <form className="mt-5 flex flex-col gap-3" onSubmit={e => { e.preventDefault(); sendCode(); }}>
-            <label className="text-xs font-bold text-slate-600" htmlFor="login-phone">Mobile number</label>
+            <label className="text-xs font-bold text-slate-600" htmlFor="login-phone">{t('login.phone')}</label>
             <input
               id="login-phone"
               type="tel"
@@ -63,12 +64,12 @@ export default function LoginSheet({ required = false, onClose, onSignedIn, onTo
             />
             <button type="submit" disabled={busy || phone.replace(/\D/g, '').length < 10}
               className="rounded-2xl py-3 font-bold text-white bg-gradient-to-tr from-amber-400 to-orange-500 disabled:opacity-50">
-              {busy ? 'Sending…' : 'Send code'}
+              {t(busy ? 'login.sending' : 'login.send')}
             </button>
           </form>
         ) : (
           <form className="mt-5 flex flex-col gap-3" onSubmit={e => { e.preventDefault(); verify(); }}>
-            <label className="text-xs font-bold text-slate-600" htmlFor="login-code">6-digit code</label>
+            <label className="text-xs font-bold text-slate-600" htmlFor="login-code">{t('login.code')}</label>
             <input
               id="login-code"
               inputMode="numeric"
@@ -80,15 +81,15 @@ export default function LoginSheet({ required = false, onClose, onSignedIn, onTo
             />
             {devCode && (
               <p className="text-xs text-amber-700 bg-amber-50 rounded-xl px-3 py-2">
-                Demo mode (no SMS provider set): your code is <strong>{devCode}</strong>
+                {t('login.demo', { code: devCode })}
               </p>
             )}
             <button type="submit" disabled={busy || code.length !== 6}
               className="rounded-2xl py-3 font-bold text-white bg-gradient-to-tr from-amber-400 to-orange-500 disabled:opacity-50">
-              {busy ? 'Checking…' : 'Verify'}
+              {t(busy ? 'login.checking' : 'login.verify')}
             </button>
             <button type="button" className="text-sm text-slate-500" onClick={() => { setStep('phone'); setCode(''); }}>
-              Change number
+              {t('login.change')}
             </button>
           </form>
         )}
@@ -97,7 +98,7 @@ export default function LoginSheet({ required = false, onClose, onSignedIn, onTo
 
         {!required && (
           <button type="button" className="mt-4 w-full text-sm font-semibold text-slate-500" onClick={onClose}>
-            Continue as guest
+            {t('login.guest')}
           </button>
         )}
       </div>
