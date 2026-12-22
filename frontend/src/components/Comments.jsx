@@ -57,8 +57,8 @@ export default function Comments({ pin, onToast, admin = false }) {
   const action = 'h-9 px-3 rounded-lg text-xs font-bold disabled:opacity-50';
   return (
     <section className="flex flex-col gap-2 border-t border-slate-100 pt-2" aria-label={t('cm.title')}>
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="h-9 flex items-center gap-1.5 text-sm font-bold text-slate-800">
-        <Icon name="chat" className="text-[18px] text-[#1A73E8]" /> {t('cm.title')} ({count})
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="h-9 flex items-center gap-1.5 text-sm font-bold text-slate-800 whitespace-nowrap">
+        <Icon name="chat" className="text-[18px] text-[#1A73E8]" /> {t('cm.title')} ({list ? list.length : count})
         <Icon name={open ? 'keyboard_arrow_up' : 'keyboard_arrow_down'} className="text-[20px] text-slate-500 ml-auto" />
       </button>
       {open && (
