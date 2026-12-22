@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { hazardAhead, alertRange, distanceMeters, formatDistance, isUnconfirmed, isStale, SpeedEstimator } from '../src/utils/geo.js';
+import { hazardAhead, alertRange, distanceMeters, formatDistance, isUnconfirmed, isStale, SpeedEstimator, StepFilter, moveAlong } from '../src/utils/geo.js';
 import { usedIcons, unknownIcons } from '../scripts/icon-names.mjs';
 
 const here = { latitude: 17.44, longitude: 78.38, heading: 0 };
@@ -61,4 +61,35 @@ test('speed from positions: driving, standing, jumps and gaps', () => {
   e = new SpeedEstimator();
   run(e, seconds(5, s => s * 10), 8);
   assert.equal(run(e, [[9000, 600]], 8), 0);
+});
+
+test('moving along a direction, there and back', () => {
+  for (const heading of [0, 90, 215]) {
+    const p = moveAlong(17.44, 78.38, heading, 100), back = moveAlong(p.latitude, p.longitude, heading, -100);
+    assert.ok(Math.abs(distanceMeters(17.44, 78.38, p.latitude, p.longitude) - 100) < 0.5);
+    assert.ok(distanceMeters(17.44, 78.38, back.latitude, back.longitude) < 0.1);
+  }
+});
+
+// Positions once a second with the slowly wandering error of a real receiver
+test('distance: a walk and a drive are measured, a phone on a table stays at zero', () => {
+  const measure = (mps, seconds, chip, sigma, seed) => {
+    let s = seed;
+    const n = () => { let t = 0; for (let i = 0; i < 12; i++) { s = (s * 1103515245 + 12345) % 2147483648; t += s / 2147483648; } return t - 6; };
+    const f = new StepFilter();
+    let ex = 0, ey = 0, last = [0, 0], total = 0;
+    for (let t = 1; t <= seconds; t++) {
+      ex = 0.95 * ex + 0.31 * sigma * n(); ey = 0.95 * ey + 0.31 * sigma * n();
+      const here = [mps * t + ex, ey], d = Math.hypot(here[0] - last[0], here[1] - last[1]);
+      if (f.moved(d, chip, 2 * sigma)) { total += d; last = here; }
+    }
+    return total;
+  };
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const walk = measure(1.3, 300, 0, 1.5, seed), blind = measure(1.3, 300, null, 1.5, seed), drive = measure(11, 300, 40, 2, seed), table = measure(0, 1800, 0, 1.2, seed);
+    assert.ok(Math.abs(walk / 390 - 1) < 0.12, `walk ${walk}`);
+    assert.ok(Math.abs(blind / 390 - 1) < 0.12, `walk without speed ${blind}`);
+    assert.ok(Math.abs(drive / 3300 - 1) < 0.04, `drive ${drive}`);
+    assert.ok(table < 25, `half an hour on a table: ${table}`);
+  }
 });

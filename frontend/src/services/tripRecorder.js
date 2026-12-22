@@ -1,7 +1,7 @@
 // Movement log: route, speed and distance while the HUD is in use. It is kept on the
 // phone and sent to the server in small pieces: only the points added since last time.
 import { api, getDeviceId } from '../api';
-import { distanceMeters, bearingDegrees } from '../utils/geo';
+import { distanceMeters, bearingDegrees, StepFilter } from '../utils/geo';
 import { location } from './location';
 
 const ACTIVE_KEY = 'roadbump_trip_active';
@@ -9,7 +9,6 @@ const TRIPS_KEY = 'roadbump_trips';
 const POINTS_PREFIX = 'roadbump_trip_points_';
 const MAX_SAVED_TRIPS = 20;
 const MAX_ACCURACY_M = 50;      // ignore positions worse than this
-const MIN_STEP_M = 3;           // jitter filter when standing still
 const HAZARD_PASS_RADIUS_M = 15;
 const MAX_POINTS = 5000;
 const SYNC_MS = 60000;
@@ -33,6 +32,7 @@ const emptyTrip = () => ({
 class TripRecorder {
   constructor() {
     this.trip = null;
+    this.steps = new StepFilter();
     this.listeners = new Set();
     this.uploads = new Set(); // requests on their way to the server
     this.generation = 0;      // changes when logs are deleted
@@ -156,13 +156,11 @@ class TripRecorder {
       const dt = (now - prev.t) / 1000;
       if (dt <= 0) return;
       const derived = (d / dt) * 3.6;
-      // A parked phone's position wanders a few metres. Trust the receiver's own speed when
-      // it gives one; otherwise count only steps larger than the error radius.
-      const moving = gpsSpeed !== null
-        ? gpsSpeed > 1.5 && d >= MIN_STEP_M
-        : d >= Math.max(MIN_STEP_M, c.accuracy, prev.acc || 0) && derived > 1.5;
-      if (!moving) { t.currentSpeedKmh = 0; return; }
-      if (gpsSpeed === null) point.speedKmh = +derived.toFixed(1);
+      if (!this.steps.moved(d, gpsSpeed, c.accuracy)) {
+        if (now - prev.t > 5000) t.currentSpeedKmh = 0; // between two steps a walker has not stopped
+        return;
+      }
+      if (gpsSpeed === null || gpsSpeed <= 1.5) point.speedKmh = +Math.min(derived, 250).toFixed(1);
       if (point.heading === null && d >= 5) point.heading = Math.round(bearingDegrees(prev.lat, prev.lng, point.lat, point.lng));
       if (t.points.length === 1) {
         // The log starts with the first movement, not with the wait before it

@@ -71,3 +71,26 @@ export class SpeedEstimator {
     return this.kmh;
   }
 }
+
+// The point `meters` further along `heading` (negative: back)
+export function moveAlong(latitude, longitude, heading, meters) {
+  const north = (meters * Math.cos(rad(heading))) / 111195, east = (meters * Math.sin(rad(heading))) / (111195 * Math.cos(rad(latitude)));
+  return { latitude: latitude + north, longitude: longitude + east };
+}
+
+// Did the phone really move since the last counted point? The GPS chip's own speed says so
+// while driving, but it often reports 0 at walking pace. Then a step counts when it is clearly
+// larger than the error of the position and the next position agrees.
+export class StepFilter {
+  constructor() { this.far = 0; }
+
+  // d: metres since the last counted point, speedKmh: the chip's speed or null
+  moved(d, speedKmh, accuracy) {
+    if (speedKmh !== null && speedKmh > 1.5 && d >= 3) { this.far = 0; return true; }
+    if (d < Math.max(6, 1.5 * (accuracy || 0))) { this.far = 0; return false; }
+    this.far += 1;
+    if (this.far < 2) return false;
+    this.far = 0;
+    return true;
+  }
+}

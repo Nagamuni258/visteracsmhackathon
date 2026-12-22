@@ -130,6 +130,7 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
   const markersGroupRef = useRef(null);
   const userMarkerRef = useRef(null);
   const followedOnceRef = useRef(false);
+  const [follow, setFollow] = useState(!focusedPin); // the map moves with the user until they move the map
   const markersRef = useRef(new Map());
 
   const setSelectedHazard = pin => { setSelectedId(pin ? pinKey(pin) : null); setConfirmFlag(false); };
@@ -140,6 +141,7 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
     const lat = parseFloat(focusedPin.latitude);
     const lng = parseFloat(focusedPin.longitude);
     if (isNaN(lat) || isNaN(lng)) return;
+    setFollow(false);
     followedOnceRef.current = true; // stay on this hazard instead of jumping to the user
     setSelectedHazard(focusedPin);
     setListOpen(false);
@@ -163,6 +165,7 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
       setSelectedHazard(null);
       setClickedCoords({ lat: +e.latlng.lat.toFixed(6), lng: +e.latlng.lng.toFixed(6) });
     });
+    map.on('dragstart', () => setFollow(false));
     mapInstanceRef.current = map;
     const settle = setTimeout(() => map.invalidateSize(), 200);
 
@@ -190,8 +193,8 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
     if (!followedOnceRef.current) {
       followedOnceRef.current = true;
       map.setView(here, 16);
-    }
-  }, [gps.fix, gps.latitude, gps.longitude]);
+    } else if (follow) map.panTo(here, { animate: true, duration: 0.25, easeLinearity: 1 });
+  }, [gps.fix, gps.latitude, gps.longitude, follow]);
 
   useEffect(() => {
     const up = () => setOnline(true), down = () => setOnline(false);
@@ -258,6 +261,7 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
         L.DomEvent.stopPropagation(e);
         setClickedCoords(null);
         setListOpen(false);
+        setFollow(false);
         setSelectedHazard(pin);
         mapInstanceRef.current.panTo([pin.latitude, pin.longitude]);
       });
@@ -274,6 +278,7 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
     .sort((a, b) => (a._dist ?? Infinity) - (b._dist ?? Infinity)).slice(0, 100);
 
   const focusPin = p => {
+    setFollow(false);
     setSelectedHazard(p);
     setListOpen(false);
     mapInstanceRef.current && mapInstanceRef.current.flyTo([p.latitude, p.longitude], 17, { duration: 0.6 });
@@ -281,7 +286,8 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
 
   const handleRecenter = () => {
     if (!gps.fix) return onToast(t('gps.waiting'));
-    mapInstanceRef.current && mapInstanceRef.current.flyTo([gps.latitude, gps.longitude], 17, { duration: 0.6 });
+    if (mapInstanceRef.current) mapInstanceRef.current.setView([gps.latitude, gps.longitude], Math.max(17, mapInstanceRef.current.getZoom()));
+    setFollow(true);
   };
 
   const handleVote = async vote => {
@@ -415,7 +421,7 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
           </button>
         )}
         <button type="button" aria-label={t('a11y.center')} className={ctrlBtn} onClick={handleRecenter}>
-          <span aria-hidden="true" className={`material-symbols-outlined text-[20px] ${gps.fix ? 'text-[#1A73E8]' : 'text-slate-500'}`}>my_location</span>
+          <span aria-hidden="true" className={`material-symbols-outlined text-[20px] ${gps.fix && follow ? 'text-[#1A73E8]' : 'text-slate-500'}`}>my_location</span>
         </button>
         <div className="flex flex-col rounded-xl bg-white shadow-md border border-slate-200 overflow-hidden">
           <button type="button" aria-label={t('a11y.zoomIn')} className="w-10 h-10 flex items-center justify-center text-slate-700"

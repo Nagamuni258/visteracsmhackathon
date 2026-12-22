@@ -1,6 +1,12 @@
 // The app's only GPS watch. Everything that needs a position subscribes here, so the
 // phone runs one GPS request instead of one per screen. It stops while the app is hidden.
-import { bearingDegrees, distanceMeters, SpeedEstimator } from '../utils/geo';
+// GPS answers once a second; in between, the position moves on with the last speed and
+// direction, so distances count down smoothly instead of lagging behind.
+import { bearingDegrees, distanceMeters, moveAlong, SpeedEstimator } from '../utils/geo';
+
+const TICK_MS = 250;
+const PREDICT_MS = 2000;   // without a new position, stop guessing after this
+const PREDICT_KMH = 5;     // slower than this the direction is not reliable enough
 
 class LocationService {
   constructor() {
@@ -34,18 +40,38 @@ class LocationService {
   unwatch() {
     if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
     this.watchId = null;
+    clearInterval(this.ticker);
   }
 
   onPosition(pos) {
     const c = pos.coords;
     const estimate = this.estimator.push(c.latitude, c.longitude, c.accuracy, pos.timestamp || Date.now());
-    const speedKmh = Number.isFinite(c.speed) ? Math.max(0, c.speed * 3.6) : estimate;
+    // Many chips report 0 at walking pace although the position moves
+    const reported = Number.isFinite(c.speed) ? Math.max(0, c.speed * 3.6) : 0;
+    const speedKmh = reported > 1.5 ? reported : estimate;
     this.state = {
       fix: true, denied: false,
       latitude: c.latitude, longitude: c.longitude, accuracy: Math.round(c.accuracy),
       speedKmh, heading: this.direction(c, speedKmh), time: Date.now()
     };
+    this.real = this.state;
     this.emit(pos);
+    clearInterval(this.ticker);
+    if (speedKmh >= PREDICT_KMH && this.state.heading !== null) this.ticker = setInterval(() => this.predict(), TICK_MS);
+  }
+
+  predict() {
+    const age = Date.now() - this.real.time;
+    if (age > PREDICT_MS) { clearInterval(this.ticker); return; }
+    this.state = { ...this.real, ...moveAlong(this.real.latitude, this.real.longitude, this.real.heading, (this.real.speedKmh / 3.6) * (age / 1000)) };
+    this.emit(null);
+  }
+
+  // Where the phone was a moment ago
+  before(ms) {
+    const l = this.state;
+    if (l.heading === null || l.speedKmh < PREDICT_KMH) return l;
+    return { ...l, ...moveAlong(l.latitude, l.longitude, l.heading, -(l.speedKmh / 3.6) * (ms / 1000)) };
   }
 
   // GPS heading while moving, otherwise the direction between points at least 8 m apart

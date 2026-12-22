@@ -107,7 +107,8 @@ class SensorEngine {
   }
 
   async report(type, severity, peakG) {
-    const l = location.state;
+    // The detector decides after the bump is over: the hazard is where the bump began
+    const l = location.before((this.detector.size - this.detector.before) * 10);
     const payload = {
       type, severity: severity.label, severityLevel: severity.level,
       latitude: +l.latitude.toFixed(6), longitude: +l.longitude.toFixed(6),

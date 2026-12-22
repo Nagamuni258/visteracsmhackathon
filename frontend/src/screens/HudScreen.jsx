@@ -35,7 +35,7 @@ function GpsCard() {
         <div className="min-w-0">
           <p className="text-xs font-extrabold text-clay-dark truncate">{title}</p>
           <p className="text-[11px] font-mono font-semibold text-slate-600 truncate">
-            {l.fix ? `${l.latitude.toFixed(4)}, ${l.longitude.toFixed(4)} (±${l.accuracy} m)` : t('gps.none')}
+            {l.fix ? `${l.latitude.toFixed(6)}, ${l.longitude.toFixed(6)} (±${l.accuracy} m)` : t('gps.none')}
           </p>
         </div>
       </div>

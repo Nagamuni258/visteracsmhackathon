@@ -84,6 +84,7 @@ public class HazardDetectionService extends Service implements SensorEventListen
     private double heading = Double.NaN;
     private final SpeedEstimator estimator = new SpeedEstimator(); // some phones give no speed
     private double speedKmh = 0;
+    private long sampleTime = 0; // of the reading being processed, same clock as Location
 
     @Override
     public void onCreate() {
@@ -187,7 +188,8 @@ public class HazardDetectionService extends Service implements SensorEventListen
         long now = System.currentTimeMillis();
         lastLocation = loc;
         double estimate = estimator.push(loc.getLatitude(), loc.getLongitude(), loc.getAccuracy(), loc.getTime());
-        speedKmh = loc.hasSpeed() ? loc.getSpeed() * 3.6 : estimate;
+        double reported = loc.hasSpeed() ? loc.getSpeed() * 3.6 : 0;
+        speedKmh = reported > 1.5 ? reported : estimate; // many chips say 0 at walking pace
         updateHeading(loc);
         if (speedKmh() >= MOVING_KMH) {
             lastMoved = now;
@@ -282,6 +284,7 @@ public class HazardDetectionService extends Service implements SensorEventListen
     // ------------------------------------------------------------ detection
     @Override
     public void onSensorChanged(SensorEvent e) {
+        sampleTime = e.timestamp;
         filter.push(e.values[0], e.values[1], e.values[2], e.timestamp / 1e6, this::addSample);
     }
 
@@ -307,11 +310,12 @@ public class HazardDetectionService extends Service implements SensorEventListen
         sendBroadcast(new Intent(ACTION_HAZARD).setPackage(getPackageName())
             .putExtra("type", vote.type).putExtra("confidence", vote.confidence)
             .putExtra("latitude", lastLocation.getLatitude()).putExtra("longitude", lastLocation.getLongitude()));
+        double[] at = bumpPosition();
         try {
             JSONObject body = new JSONObject()
                 .put("type", vote.type)
-                .put("latitude", lastLocation.getLatitude())
-                .put("longitude", lastLocation.getLongitude())
+                .put("latitude", at[0])
+                .put("longitude", at[1])
                 .put("speed", Math.round(speedKmh() * 10) / 10.0)
                 .put("severity", SEVERITY[level - 1])
                 .put("severityLevel", level)
@@ -323,6 +327,18 @@ public class HazardDetectionService extends Service implements SensorEventListen
         } catch (Exception ex) {
             Log.w(TAG, "Could not build report", ex);
         }
+    }
+
+    /** Where the bump began: the last position, moved along the road by the time in between. */
+    private double[] bumpPosition() {
+        double lat = lastLocation.getLatitude(), lng = lastLocation.getLongitude();
+        if (Double.isNaN(heading)) return new double[]{lat, lng};
+        double s = (sampleTime - lastLocation.getElapsedRealtimeNanos()) / 1e9 - (BumpDetector.SIZE - BumpDetector.BEFORE) / 100.0;
+        double m = speedKmh / 3.6 * Math.max(-2, Math.min(2, s)); // a phone with another sensor clock stays close
+        return new double[]{
+            lat + m * Math.cos(Math.toRadians(heading)) / 111195,
+            lng + m * Math.sin(Math.toRadians(heading)) / (111195 * Math.cos(Math.toRadians(lat)))
+        };
     }
 
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) { }
