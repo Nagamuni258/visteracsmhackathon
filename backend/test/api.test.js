@@ -9,6 +9,7 @@ process.env.GOOGLE_SHEETS_AUTO_UPLOAD_ENABLED = 'false';
 process.env.GOVERNMENT_API_AUTO_UPLOAD_ENABLED = 'false';
 process.env.RATE_LIMIT_PER_MIN = '100000';
 process.env.COMMENT_LIMIT = '1000';
+process.env.REPORT_LIMIT = '1000';
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -16,7 +17,7 @@ const { app, expireStalePins, _testing } = require('../index.js');
 
 let server, base;
 const ADMIN = { 'x-admin-key': 'test-admin-key' };
-const PRIVATE_FIELDS = ['voters', 'reporterId', 'photoUrl', 'photoHash', 'approvedBy', 'deleteKeyHash'];
+const PRIVATE_FIELDS = ['voters', 'reporterId', 'photoUrl', 'photoHash', 'approvedBy', 'deleteKeyHash', 'creator', 'merges', 'photoBy', 'noteBy'];
 
 async function call(method, path, { body, headers = {} } = {}) {
   const res = await fetch(base + path, {
@@ -265,7 +266,7 @@ test('nobody else can delete a report', async () => {
   assert.ok((await call('GET', '/api/pins')).body.data.some(p => p.id === a.data.id));
 });
 
-test('delete keys are only returned to the creator, not when merging or listing', async () => {
+test('delete keys never appear in lists, and unknown phones get none when merging', async () => {
   const at = spot();
   const a = await createRaw(at);
   const merged = await createRaw(at);
@@ -546,4 +547,94 @@ test('updates: comments by others, confirmation and repair, each told once', asy
   assert.deepEqual((await ask(second.now)).data, []);
   await call('PATCH', `/api/pins/${pin.id}/civic`, { headers: ADMIN, body: { civicStatus: 'resolved' } });
   assert.deepEqual((await ask(second.now)).data.map(u => u.kind), ['repaired']);
+});
+
+// ---- Several people report the same hazard ----
+const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+const reportAt = async (at, n, extra = {}) => (await call('POST', '/api/pins', { body: { type: 'pothole', severity: 'Minor', source: 'vehicle_sensor', deviceId: `dev-merge-${n}`, ...at, ...extra } })).body;
+
+test('other phones reporting a hazard confirm it; worst severity, photo and note are kept', async () => {
+  const at = spot(), first = await reportAt(at, 1, { description: 'Detected by phone sensors (1.2 g)' });
+  assert.equal(first.data.confirmations, 1);
+  const again = await reportAt(at, 1);
+  assert.deepEqual([again.data.confirmations, again.data.reportCount, again.deleteKey], [1, 1, undefined]); // same phone
+  const second = await reportAt(at, 2, { severity: 'Critical', source: 'camera_citizen', photoUrl: PNG, description: 'Two feet wide' });
+  assert.match(second.deleteKey, /^[0-9a-f]{48}$/);
+  const { confirmations, reportCount, severity, severityLevel, hasPhoto, description, source, status } = second.data;
+  assert.deepEqual({ confirmations, reportCount, severity, severityLevel, hasPhoto, description, source, status },
+    { confirmations: 2, reportCount: 2, severity: 'Critical', severityLevel: 4, hasPhoto: true, description: 'Two feet wide', source: 'camera_citizen', status: 'provisional' });
+  const third = await reportAt(at, 3, { photoUrl: PNG, description: 'Another note' });
+  assert.deepEqual([third.data.status, third.data.severity, third.data.description], ['verified', 'Critical', 'Two feet wide']);
+  PRIVATE_FIELDS.forEach(f => assert.ok(!(f in third.data), f));
+  // Reporting was the confirmation; voting too would count the same person twice
+  const vote = n => call('POST', `/api/pins/${first.data.id}/feedback`, { body: { ...at, vote: 'confirm', deviceId: `dev-merge-${n}` } });
+  assert.deepEqual([(await vote(1)).status, (await vote(2)).status, (await vote(4)).status], [409, 409, 200]);
+});
+
+test('each person can take back only their own part of a shared report', async () => {
+  const at = spot(), a = await reportAt(at, 1, { description: 'First note' }), b = await reportAt(at, 2, { photoUrl: PNG }), c = await reportAt(at, 3);
+  const del = deleteKey => call('DELETE', `/api/pins/${a.data.id}`, { body: { deleteKey } }).then(r => r.body);
+  assert.equal(c.data.status, 'verified');
+  const own = await del(a.deleteKey);
+  assert.deepEqual([own.deleted, own.data.description, own.data.hasPhoto, own.data.confirmations, own.data.status], [false, '', true, 2, 'provisional']); // the photo is b's
+  const photo = await del(b.deleteKey);
+  assert.deepEqual([photo.deleted, photo.data.hasPhoto, photo.data.confirmations, photo.data.reportCount], [false, false, 1, 1]);
+  assert.equal((await del(b.deleteKey)).success, false);
+  assert.equal((await del(c.deleteKey)).deleted, true); // nobody is left
+});
+
+test('a merged report resent after a lost answer changes nothing', async () => {
+  const at = spot(), deleteKey = 'cd'.repeat(24);
+  await reportAt(at, 1);
+  const one = await reportAt(at, 2, { deleteKey }), two = await reportAt(at, 2, { deleteKey });
+  assert.equal(one.deleteKey, deleteKey);
+  assert.deepEqual([two.repeated, two.data.confirmations, two.data.reportCount], [true, 2, 2]);
+});
+
+test('a voter who adds a photo can delete it, and hidden content is never brought back', async () => {
+  const at = spot(), a = await reportAt(at, 1);
+  await call('POST', `/api/pins/${a.data.id}/feedback`, { body: { ...at, vote: 'confirm', deviceId: 'dev-merge-2' } });
+  const b = await reportAt(at, 2, { photoUrl: PNG });
+  assert.deepEqual([b.data.confirmations, b.data.hasPhoto], [2, true]);
+  for (const d of ['x1', 'x2']) await call('POST', `/api/pins/${a.data.id}/flag`, { body: { deviceId: d } });
+  const c = await reportAt(at, 3, { photoUrl: PNG, description: 'New' });
+  assert.deepEqual([c.data.hasPhoto, c.data.contentHidden, c.data.description], [false, true, '']);
+  const gone = (await call('DELETE', `/api/pins/${a.data.id}`, { body: { deleteKey: b.deleteKey } })).body;
+  assert.equal(gone.data.confirmations, 3 - 0); // their vote was separate and stays
+  assert.equal((await call('GET', `/api/pins/${a.data.id}/photo`, { headers: ADMIN })).status, 404);
+});
+
+test('severity level always follows the severity name', async () => {
+  assert.equal((await reportAt(spot(), 1, { severity: 'Moderate', severityLevel: 99 })).data.severityLevel, 2);
+});
+
+test('verified hazards fade 90 days after anybody last saw them', async () => {
+  const seen = async (days, then) => {
+    const at = spot(), pin = (await reportAt(at, 1)).data;
+    await call('PATCH', `/api/pins/${pin.id}/approve`, { headers: ADMIN });
+    _testing.agePin(pin.id, days);
+    if (then) await then(at);
+    await expireStalePins();
+    return (await call('GET', `/api/pins/${pin.id}`)).body.data.status;
+  };
+  assert.equal(await seen(80), 'verified');
+  assert.equal(await seen(91), 'faded');
+  assert.equal(await seen(91, at => reportAt(at, 1)), 'verified'); // the same phone still feels it
+});
+
+test('people who voted before can answer again after a month without news', async () => {
+  const at = spot(), pin = (await reportAt(at, 1)).data;
+  const vote = (n, v) => call('POST', `/api/pins/${pin.id}/feedback`, { body: { ...at, vote: v, deviceId: `dev-merge-${n}` } });
+  await vote(2, 'confirm'); await vote(3, 'confirm');
+  assert.equal((await vote(2, 'confirm')).body.code, 'already_voted');
+  _testing.agePin(pin.id, 61);
+  const yes = (await vote(2, 'confirm')).body.data;
+  assert.deepEqual([yes.confirmations, yes.status, Date.now() - Date.parse(yes.lastConfirmedAt) < 5000], [3, 'verified', true]);
+  assert.equal((await vote(3, 'reject')).body.code, 'already_voted'); // just renewed
+  _testing.agePin(pin.id, 61);
+  const no = (await vote(3, 'reject')).body.data;
+  assert.deepEqual([no.confirmations, no.rejections], [2, 1]);
+  assert.ok(!('rechecks' in no));
+  assert.equal((await vote(3, 'reject')).body.code, 'already_voted'); // once
+  assert.equal((await vote(2, 'reject')).body.data.status, 'flagged');
 });

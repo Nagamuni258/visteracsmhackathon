@@ -50,6 +50,14 @@ public class NearbyHazardsTest {
     }
 
     @Test
+    public void saysPossibleUntilASecondPersonConfirms() throws Exception {
+        String sensor = ",\"source\":\"background_service\",\"confirmations\":";
+        assertEquals(true, with(pin("a", 90, sensor + 1)).next(LAT, LNG, 0, 60).hazard.unconfirmed);
+        assertEquals(false, with(pin("a", 90, sensor + 2)).next(LAT, LNG, 0, 60).hazard.unconfirmed);
+        assertEquals(false, with(pin("a", 90, ",\"source\":\"camera_citizen\",\"confirmations\":1")).next(LAT, LNG, 0, 60).hazard.unconfirmed);
+    }
+
+    @Test
     public void aBrokenAnswerKeepsTheOldList() throws Exception {
         NearbyHazards n = with(pin("a", 90, ""));
         assertThrows(Exception.class, () -> n.load("<html>Log in to Wi-Fi</html>"));

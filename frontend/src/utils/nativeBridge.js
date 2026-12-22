@@ -67,6 +67,7 @@ function serviceConfig(settings) {
   for (const type of ['pothole', 'speed-breaker', 'metal-plate', 'hazard']) {
     texts[`name_${type}`] = t(`type.${type}`);
     texts[`phrase_${type}`] = t('voice.ahead', { type: t(`type.${type}`), m: '{m}' });
+    texts[`maybe_${type}`] = t('voice.ahead', { type: t('type.maybe', { type: t(`type.${type}`).toLowerCase() }), m: '{m}' });
   }
   const [quietStart, quietEnd] = settings.quiet && settings.quiet !== 'off' ? settings.quiet.split('-').map(Number) : [-1, -1];
   return {

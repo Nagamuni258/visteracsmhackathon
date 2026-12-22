@@ -15,6 +15,7 @@ final class NearbyHazards {
         String id, type;
         double lat, lng, heading;
         int level;
+        boolean unconfirmed; // only a motion sensor has noticed it so far
     }
     static final class Warning {
         final Hazard hazard;
@@ -44,6 +45,7 @@ final class NearbyHazards {
             h.lng = p.getDouble("longitude");
             h.heading = p.isNull("heading") ? Double.NaN : p.optDouble("heading");
             h.level = p.optInt("severityLevel", 3);
+            h.unconfirmed = p.optString("source").matches("(vehicle|background).*") && p.optInt("confirmations", 1) < 2 && !"verified".equals(status) && !"approved".equals(status);
             fresh.add(h);
         }
         list = fresh;

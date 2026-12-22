@@ -195,4 +195,8 @@ export const APP_STRINGS = {
   'onb.notifWhy': ["Warns you about hazards ahead and tells you when your report is confirmed, answered or repaired.", "आगे के ख़तरों की चेतावनी देता है और बताता है जब आपकी रिपोर्ट की पुष्टि, जवाब या मरम्मत हो।", "ముందున్న ప్రమాదాల గురించి హెచ్చరిస్తుంది; మీ రిపోర్ట్ ధృవీకరించబడినా, జవాబు వచ్చినా, మరమ్మతు అయినా చెబుతుంది."],
   'onb.agree': ["I agree to the privacy policy. My reports and comments are public, and I will not post insults or private data.", "मैं गोपनीयता नीति से सहमत हूँ। मेरी रिपोर्ट और टिप्पणियाँ सार्वजनिक हैं, और मैं अपशब्द या निजी जानकारी नहीं डालूँगा/डालूँगी।", "నేను గోప్యతా విధానానికి అంగీకరిస్తున్నాను. నా రిపోర్ట్‌లు, వ్యాఖ్యలు అందరికీ కనిపిస్తాయి; దూషణలు లేదా వ్యక్తిగత సమాచారం రాయను."],
   'settings.delBody': ["This deletes your movement logs, votes and comments for good. Hazards you reported stay on the map without your name.", "इससे आपके मूवमेंट लॉग, वोट और टिप्पणियाँ हमेशा के लिए हट जाएँगी। आपके बताए ख़तरे आपके नाम के बिना नक्शे पर रहेंगे।", "ఇది మీ మూవ్‌మెంట్ లాగ్‌లు, ఓట్లు, వ్యాఖ్యలను శాశ్వతంగా తొలగిస్తుంది. మీరు రిపోర్ట్ చేసిన ప్రమాదాలు మీ పేరు లేకుండా మ్యాప్‌లో ఉంటాయి."],
+  'type.maybe': ["Possible {type}", "संभावित {type}", "బహుశా {type}"],
+  'stale.ask': ["Is the {type} you passed still there?", "अभी रास्ते में मिला {type} क्या अब भी है?", "మీరు దాటిన {type} ఇంకా ఉందా?"],
+  'stale.why': ["Nobody has confirmed it for 60 days. Answer only while standing still.", "60 दिनों से किसी ने पुष्टि नहीं की। रुककर ही जवाब दें।", "60 రోజులుగా ఎవరూ ధృవీకరించలేదు. ఆగి ఉన్నప్పుడు మాత్రమే జవాబు ఇవ్వండి."],
+  'stale.note': ["Nobody has confirmed this since {date}.", "{date} के बाद किसी ने इसकी पुष्टि नहीं की।", "{date} తర్వాత ఎవరూ దీన్ని ధృవీకరించలేదు."],
 };

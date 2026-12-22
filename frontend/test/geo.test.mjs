@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { hazardAhead, alertRange, distanceMeters, formatDistance } from '../src/utils/geo.js';
+import { hazardAhead, alertRange, distanceMeters, formatDistance, isUnconfirmed, isStale, SpeedEstimator } from '../src/utils/geo.js';
 import { usedIcons, unknownIcons } from '../scripts/icon-names.mjs';
 
 const here = { latitude: 17.44, longitude: 78.38, heading: 0 };
@@ -33,4 +33,32 @@ test('every icon used in the code is in the icon font', () => {
   const have = new Set(JSON.parse(readFileSync(new URL('../src/assets/icons.json', import.meta.url), 'utf8')));
   assert.deepEqual(unknownIcons(), []);
   assert.deepEqual(usedIcons().filter(n => !have.has(n)), [], 'run: python scripts/subset-icons.py');
+});
+
+test('only a motion sensor report that nobody else confirmed is "possible"', () => {
+  const p = (source, confirmations, status = 'provisional') => isUnconfirmed({ source, confirmations, status });
+  assert.deepEqual([p('vehicle_sensor', 1), p('background_service', 1), p('vehicle_sensor', 2), p('vehicle_sensor', 1, 'verified'), p('camera_citizen', 1), p(undefined, 1)], [true, true, false, false, false, false]);
+});
+
+test('confirmed hazards nobody has seen for 60 days are in question', () => {
+  const now = Date.parse('2026-12-22T00:00:00Z'), ago = d => new Date(now - d * 86400000).toISOString();
+  assert.equal(isStale({ status: 'verified', createdAt: ago(100) }, now), true);
+  assert.equal(isStale({ status: 'verified', createdAt: ago(100), lastConfirmedAt: ago(10) }, now), false);
+  assert.equal(isStale({ status: 'provisional', createdAt: ago(100) }, now), false);
+  assert.equal(isStale({ status: 'verified', civicStatus: 'resolved', createdAt: ago(100) }, now), false);
+  assert.equal(isStale({ status: 'verified' }, now), false);
+});
+
+// The same cases as in SpeedEstimatorTest.java
+test('speed from positions: driving, standing, jumps and gaps', () => {
+  const run = (e, fixes, acc) => fixes.map(([north, s]) => e.push(17.44 + north * M, 78.38, acc, s * 1000)).at(-1);
+  const seconds = (n, f) => Array.from({ length: n + 1 }, (_, s) => [f(s), s]);
+  let e = new SpeedEstimator();
+  assert.ok(Math.abs(run(e, seconds(10, s => s * 10), 8) - 36) < 0.5);
+  assert.ok(Math.abs(run(e, [[5000, 11]], 8) - 36) < 0.5);
+  assert.ok(Math.abs(run(e, seconds(3, s => 5000 + s * 5).map(([n, s]) => [n, 11 + s]).slice(1), 4) - 18) < 0.5); // after a jump it recovers within 3 s
+  assert.equal(run(new SpeedEstimator(), seconds(20, s => (s % 3) * 3), 12), 0);
+  e = new SpeedEstimator();
+  run(e, seconds(5, s => s * 10), 8);
+  assert.equal(run(e, [[9000, 600]], 8), 0);
 });

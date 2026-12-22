@@ -11,7 +11,8 @@ import { distanceMeters, formatDistance } from './utils/geo';
 import { setErrorScreen } from './utils/errorReporter';
 import { t } from './i18n';
 import HudScreen from './screens/HudScreen';
-import { Icon, useService, TYPES } from './components/ui';
+import { Icon, useService, typeName, hazardName } from './components/ui';
+import { stillThere } from './services/stillThere';
 import { needsOnboarding } from './components/onboardingState';
 import { loadSettings, saveSettings, applySettings } from './components/settingsStore';
 import {
@@ -31,7 +32,6 @@ const QuickReport = lazy(() => import('./components/QuickReport'));
 
 const TABS = [['hud', 'speed'], ['map', 'explore'], ['report', 'photo_camera'], ['sensor', 'tune'], ['civic', 'policy']];
 const NEARBY_M = 500;
-const typeName = type => t(`type.${TYPES.includes(type) ? type : 'hazard'}`);
 const isGuest = () => { try { return localStorage.getItem('roadbump_guest') === '1'; } catch { return false; } };
 const setGuest = on => { try { if (on) localStorage.setItem('roadbump_guest', '1'); else localStorage.removeItem('roadbump_guest'); } catch { /* storage unavailable */ } };
 
@@ -57,6 +57,7 @@ export default function App() {
   const settingsRef = useRef(settings);
   const isAdmin = user?.role === 'admin';
   const light = useService(torch);
+  const { pin: old } = useService(stillThere);
 
   const showToast = useCallback(message => {
     clearTimeout(toastTimer.current); // a new message gets its full time
@@ -71,6 +72,7 @@ export default function App() {
     if (onboarding) return undefined;
     sensorEngine.init();
     alerts.start();
+    stillThere.start();
     if (!api.getUser() && !isGuest()) setSheet('login'); // offered once, never on top of the introduction
     api.getAuthConfig().then(cfg => {
       if (!cfg?.success) return;
@@ -156,6 +158,16 @@ export default function App() {
     const result = await torch.set(!light.on);
     if (result !== 'ok') showToast(t(`torch.${result}`));
   };
+  const answerOld = async vote => {
+    stillThere.close();
+    try {
+      const res = await api.submitFeedback(pinId(old), vote, location.state);
+      if (res.success) pinStore.upsert(res.data);
+      showToast(res.success ? t(vote === 'confirm' ? 'vote.thanksYes' : 'vote.thanksNo') : res.code === 'too_far' ? t('vote.tooFar') : res.code === 'already_voted' ? t('vote.already') : `⚠️ ${res.message}`);
+    } catch {
+      showToast(t('toast.notSent'));
+    }
+  };
   const toggleBackground = async () => {
     try {
       if (background) await stopBackgroundDetection(); else await startBackgroundDetection(settings);
@@ -215,12 +227,27 @@ export default function App() {
             <Icon name="crisis_alert" className="text-[28px]" />
             <div className="flex-1 min-w-0">
               <p className="text-xs font-bold text-orange-100">{t('peer.title', { d: formatDistance(peer.distance) })}</p>
-              <p className="text-base font-extrabold">{typeName(peer.pin.type)}{peer.pin.severity ? ` • ${t(`sev.${peer.pin.severity}`)}` : ''}</p>
+              <p className="text-base font-extrabold">{hazardName(peer.pin)}{peer.pin.severity ? ` • ${t(`sev.${peer.pin.severity}`)}` : ''}</p>
             </div>
           </div>
           <div className="flex gap-2">
             <button type="button" onClick={() => { openMap(peer.pin); setPeer(null); }} className="flex-1 h-11 rounded-2xl bg-white text-[#C2410C] font-extrabold text-sm">{t('hud.viewMap')}</button>
             <button type="button" onClick={() => setPeer(null)} className="h-11 px-4 rounded-2xl bg-white/20 font-bold text-sm">{t('peer.dismiss')}</button>
+          </div>
+        </div>
+      )}
+      {old && !peer && (
+        <div role="alertdialog" aria-labelledby="old-title" className="fixed below-header-safe left-4 right-4 z-50 max-w-md mx-auto rounded-3xl p-4 bg-white shadow-xl border border-slate-200 flex flex-col gap-3">
+          <div className="flex items-start gap-2">
+            <div className="flex-1 min-w-0">
+              <p id="old-title" className="text-base font-extrabold text-slate-900">{t('stale.ask', { type: typeName(old.type).toLowerCase() })}</p>
+              <p className="text-xs text-slate-600">{t('stale.why')}</p>
+            </div>
+            <button type="button" aria-label={t('a11y.close')} onClick={() => stillThere.close()} className="w-9 h-9 shrink-0 flex items-center justify-center text-slate-500"><Icon name="close" className="text-[20px]" /></button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => answerOld('confirm')} className="h-12 rounded-2xl bg-[#1A73E8] text-white font-extrabold text-sm">{t('map.stillThere')}</button>
+            <button type="button" onClick={() => answerOld('reject')} className="h-12 rounded-2xl bg-slate-100 text-slate-700 font-extrabold text-sm">{t('map.notThere')}</button>
           </div>
         </div>
       )}

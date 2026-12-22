@@ -8,12 +8,11 @@ import { alertRange, distanceMeters, formatDistance } from '../utils/geo';
 import { requestPermissions, openAppSettings } from '../utils/nativeBridge';
 import { SENSITIVITY } from '../utils/motion';
 import { t } from '../i18n';
-import { Icon, useService, TYPES, TYPE_ICON, SEVERITY_COLORS } from '../components/ui';
+import { Icon, useService, hazardName, TYPE_ICON, SEVERITY_COLORS } from '../components/ui';
 
 // Each card below listens only to what it shows, so a GPS or sensor update redraws one
 // card instead of the whole screen.
 
-const typeName = type => t(`type.${TYPES.includes(type) ? type : 'hazard'}`);
 const fmtDuration = s => {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), two = n => String(n).padStart(2, '0');
   return h ? `${h}:${two(m)}:${two(s % 60)}` : `${two(m)}:${two(s % 60)}`;
@@ -74,7 +73,7 @@ function RadarHeadline() {
 
       <div aria-live="polite">
         <p className={`text-2xl font-extrabold tracking-tight leading-tight ${target ? (near ? 'text-red-600' : 'text-clay-dark') : known && fix ? 'text-emerald-700' : 'text-amber-700'}`}>
-          {target ? (close ? t('radar.now', { type: typeName(target.type) }) : t('radar.ahead', { type: typeName(target.type), d: formatDistance(distance) }))
+          {target ? (close ? t('radar.now', { type: hazardName(target) }) : t('radar.ahead', { type: hazardName(target), d: formatDistance(distance) }))
             : !fix ? t('radar.locating') : known ? t('radar.clear') : t('radar.unknown')}
         </p>
         <p className="text-xs font-semibold text-slate-600 mt-1">
@@ -215,7 +214,7 @@ function NearestList({ onNavigateMap }) {
         <button key={pinId(p)} type="button" onClick={() => onNavigateMap(p)} className="flex items-center gap-3 p-3 clay-surface-sunken rounded-2xl text-left">
           <span className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0" style={{ background: SEVERITY_COLORS[p.severity] || '#ef4444' }}><Icon name={TYPE_ICON[p.type] || 'warning'} className="text-[18px]" /></span>
           <span className="flex-1 min-w-0">
-            <span className="block text-sm font-bold text-clay-dark truncate">{typeName(p.type)}</span>
+            <span className="block text-sm font-bold text-clay-dark truncate">{hazardName(p)}</span>
             <span className="block text-[11px] text-slate-600 truncate">{p.address}</span>
           </span>
           <span className="text-right shrink-0">

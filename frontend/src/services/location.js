@@ -1,6 +1,6 @@
 // The app's only GPS watch. Everything that needs a position subscribes here, so the
 // phone runs one GPS request instead of one per screen. It stops while the app is hidden.
-import { bearingDegrees, distanceMeters } from '../utils/geo';
+import { bearingDegrees, distanceMeters, SpeedEstimator } from '../utils/geo';
 
 class LocationService {
   constructor() {
@@ -9,6 +9,7 @@ class LocationService {
     this.watchId = null;
     this.started = false;
     this.anchor = null;
+    this.estimator = new SpeedEstimator();
   }
 
   start() {
@@ -37,7 +38,8 @@ class LocationService {
 
   onPosition(pos) {
     const c = pos.coords;
-    const speedKmh = Number.isFinite(c.speed) ? Math.max(0, c.speed * 3.6) : 0;
+    const estimate = this.estimator.push(c.latitude, c.longitude, c.accuracy, pos.timestamp || Date.now());
+    const speedKmh = Number.isFinite(c.speed) ? Math.max(0, c.speed * 3.6) : estimate;
     this.state = {
       fix: true, denied: false,
       latitude: c.latitude, longitude: c.longitude, accuracy: Math.round(c.accuracy),

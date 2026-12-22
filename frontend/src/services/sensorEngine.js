@@ -154,11 +154,11 @@ class SensorEngine {
     try { navigator.vibrate?.(PATTERNS[Math.max(1, Math.min(4, Math.round(level) || 3))]); } catch { /* unsupported */ }
   }
 
-  // "Pothole ahead, 50 meters". Returns false when nothing will be spoken.
-  speakAlert(type = 'pothole', distanceM = null) {
+  // "Pothole ahead, 50 meters", or "Possible pothole ahead, 50 meters". Returns false when nothing will be spoken.
+  speakAlert(type = 'pothole', distanceM = null, unconfirmed = false) {
     if (this.isQuietHours() || this.config.voiceAlerts === false) return false;
     const key = ['pothole', 'speed-breaker', 'metal-plate'].includes(type) ? type : 'hazard';
-    const name = t(`type.${key}`);
+    const plain = t(`type.${key}`), name = unconfirmed ? t('type.maybe', { type: plain.toLowerCase() }) : plain;
     const text = distanceM != null ? t('voice.ahead', { type: name, m: Math.max(10, Math.round(distanceM / 10) * 10) }) : t('voice.aheadShort', { type: name });
     if (nativeSpeak(text, speechLang(), () => this.playAlertTone(type))) return true; // Android's WebView has no speech of its own
     if (!window.speechSynthesis) return false;

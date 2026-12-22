@@ -1,6 +1,6 @@
 // Warns about hazards ahead on every screen of the app (the background service does the
 // same while the app is hidden).
-import { hazardAhead, alertRange } from '../utils/geo';
+import { hazardAhead, alertRange, isUnconfirmed } from '../utils/geo';
 import { location } from './location';
 import { pinStore, pinId } from './pinStore';
 import { sensorEngine } from './sensorEngine';
@@ -46,12 +46,12 @@ class AlertService {
     if (distance > range + 100) { this.announced.delete(id); this.passed.delete(id); }
     if (distance <= range && !this.announced.has(id)) {
       this.announced.add(id);
-      if (!sensorEngine.speakAlert(pin.type, distance)) sensorEngine.playAlertTone(pin.type, level);
+      if (!sensorEngine.speakAlert(pin.type, distance, isUnconfirmed(pin))) sensorEngine.playAlertTone(pin.type, level);
       else sensorEngine.vibrateForSeverity(level);
       sensorEngine.emitEvent('flash', { reason: 'proximity' });
     }
-    // One siren when passing it, and never while parked next to it
-    if (distance <= PASSING_M && speedKmh >= MOVING_KMH && !this.passed.has(id)) {
+    // One siren when passing it, never while parked next to it or for something unconfirmed
+    if (!isUnconfirmed(pin) && distance <= PASSING_M && speedKmh >= MOVING_KMH && !this.passed.has(id)) {
       this.passed.add(id);
       sensorEngine.playSiren(level);
     }

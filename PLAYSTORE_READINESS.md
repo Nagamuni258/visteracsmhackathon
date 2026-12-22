@@ -60,6 +60,10 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 42 | Complaint text + PDF to share with a road department | ✅ |
 | 43 | Comments on hazards, with report, block, hide after two complaints and admin review | ✅ |
 | 44 | Notifications: hazard ahead (app hidden), and confirmed / answered / repaired reports (app closed, checked about every 30 min, no Firebase) | ✅; 🧑 confirm on a phone |
+| 46 | Several people reporting one hazard confirm it; worst severity, photo and note are kept; each can withdraw only their own part | ✅ |
+| 47 | Confirmed hazards: "Still there?" after 60 days, fade after 90 | ✅ |
+| 48 | Warnings say "Possible" until a second person confirms an automatic report | ✅ |
+| 49 | Movement log ends after 30 minutes without movement; speed works without GPS speed | ✅; 🧑 confirm on a phone |
 | 45 | Flashlight button switches the phone's light | ✅; 🧑 confirm on a phone |
 
 ## Build commands

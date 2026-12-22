@@ -61,7 +61,7 @@ const limiter = (windowMin, max, message, keyByUser = false) => rateLimit({
 app.use('/api/', limiter(1, Number(process.env.RATE_LIMIT_PER_MIN) || 300, 'Too many requests. Slow down and try again in a minute.'));
 const otpRequestLimit = limiter(60, 10, 'Too many code requests from this network. Try again later.');
 const otpVerifyLimit = limiter(15, 30, 'Too many sign-in attempts. Try again later.');
-const reportLimit = limiter(10, 30, 'You are reporting very quickly. Wait a few minutes and try again.', true);
+const reportLimit = limiter(10, Number(process.env.REPORT_LIMIT) || 30, 'You are reporting very quickly. Wait a few minutes and try again.', true);
 const voteLimit = limiter(10, 60, 'Too many votes in a short time. Try again later.', true);
 
 // Photos arrive as base64 data URLs (often 100KB-2MB); the 100KB default rejected them with 413
@@ -95,9 +95,13 @@ app.delete('/api/auth/me', async (req, res) => {
     }
     if (hazardsCollection) {
       pinsAnonymised = (await hazardsCollection.updateMany({ reporterId: sub }, { $set: { reporterId: 'deleted-user', reporterVerified: false } })).modifiedCount;
-      votesRemoved = (await hazardsCollection.updateMany({ voters: sub }, { $pull: { voters: sub } })).modifiedCount;
+      votesRemoved = (await hazardsCollection.updateMany({ voters: sub }, { $pull: { voters: sub, rechecks: sub } })).modifiedCount;
+      await hazardsCollection.updateMany({ creator: sub }, { $set: { creator: null } });
+      await hazardsCollection.updateMany({ 'merges.by': sub }, { $set: { 'merges.$[mine].by': null } }, { arrayFilters: [{ 'mine.by': sub }] });
     } else {
       pins.forEach(p => {
+        if (p.creator === sub) p.creator = null;
+        (p.merges || []).forEach(m => { if (m.by === sub) m.by = null; });
         if (p.reporterId === sub) { p.reporterId = 'deleted-user'; p.reporterVerified = false; pinsAnonymised++; }
         if (Array.isArray(p.voters) && p.voters.includes(sub)) { p.voters = p.voters.filter(v => v !== sub); votesRemoved++; }
       });
@@ -385,6 +389,7 @@ async function connectToMongo() {
     await hazardsCollection.createIndex({ status: 1 });
     await hazardsCollection.createIndex({ createdAt: -1 });
     await hazardsCollection.createIndex({ deleteKeyHash: 1 });
+    await hazardsCollection.createIndex({ 'merges.keyHash': 1 });
     await hazardsCollection.createIndex({ photoHash: 1 });
     // Start cron job for auto-expiring unverified pins after 7 days
     startExpirationCron();
@@ -475,13 +480,23 @@ if (require.main === module) {
 // ==========================================
 const UNVERIFIED_STATES = ['provisional', 'pending', 'unverified'];
 const PIN_TTL_DAYS = 7;
+// Confirmed hazards nobody has seen for this long. The app asks "still there?" from day 60
+// (utils/geo.js); one confirmation, or one more report, starts the count again.
+const VERIFIED_TTL_DAYS = 90;
+const VERIFIED_STATES = ['verified', 'approved'];
+const SEEN_FIELDS = ['createdAt', 'lastConfirmedAt', 'verifiedAt', 'approvedAt'];
 
 async function expireStalePins() {
   const cutoff = new Date(Date.now() - PIN_TTL_DAYS * 24 * 60 * 60 * 1000);
   const now = new Date().toISOString();
   let expiredCount = 0;
+  const old = new Date(Date.now() - VERIFIED_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
   try {
     if (hazardsCollection) {
+      const unseen = await hazardsCollection.updateMany(
+        { status: { $in: VERIFIED_STATES }, createdAt: { $lt: old }, $nor: SEEN_FIELDS.map(f => ({ [f]: { $gte: old } })) },
+        { $set: { status: 'faded', updatedAt: now } }
+      );
       const result = await hazardsCollection.updateMany(
         {
           status: { $in: UNVERIFIED_STATES },
@@ -491,9 +506,13 @@ async function expireStalePins() {
         },
         { $set: { status: 'faded', updatedAt: now } }
       );
-      expiredCount = result.modifiedCount;
+      expiredCount = result.modifiedCount + unseen.modifiedCount;
     } else {
       pins = pins.map(pin => {
+        if (VERIFIED_STATES.includes(pin.status) && !SEEN_FIELDS.some(f => pin[f] >= old)) {
+          expiredCount += 1;
+          return { ...pin, status: 'faded', updatedAt: now };
+        }
         if (UNVERIFIED_STATES.includes(pin.status) && new Date(pin.createdAt) < cutoff && !(new Date(pin.lastConfirmedAt || 0) >= cutoff)) {
           expiredCount += 1;
           return { ...pin, status: 'faded', updatedAt: now };
@@ -502,7 +521,7 @@ async function expireStalePins() {
       });
     }
     if (expiredCount) {
-      console.log(`🕒 Faded ${expiredCount} unverified pins older than ${PIN_TTL_DAYS} days`);
+      console.log(`🕒 Faded ${expiredCount} hazards nobody confirmed in time`);
       broadcastEvent('pins_expired', { count: expiredCount });
     }
   } catch (err) {
@@ -653,7 +672,7 @@ async function publicDoc(_id) {
 
 function publicPin(pin, { includePhoto = false } = {}) {
   if (!pin) return null;
-  const { voters, flaggers, reporterId, approvedBy, civicUpdatedBy, photoHash, deleteKeyHash, ...rest } = pin;
+  const { voters, flaggers, reporterId, approvedBy, civicUpdatedBy, photoHash, deleteKeyHash, creator, merges, photoBy, noteBy, rechecks, ...rest } = pin;
   const stored = rest.hasPhoto === true || (typeof rest.photoUrl === 'string' && rest.photoUrl.length > 0);
   const hasPhoto = stored && !rest.contentHidden;
   if (rest.contentHidden) rest.description = '';
@@ -707,7 +726,7 @@ app.get('/api/pins', async (req, res) => {
         { $limit: limit },
         // MongoDB says whether there is a photo; the photo itself stays in the database
         { $set: { hasPhoto: { $gt: ['$photoUrl', ''] } } },
-        { $unset: ['photoUrl', 'photoHash', 'voters', 'flaggers', 'deleteKeyHash'] }
+        { $unset: ['photoUrl', 'photoHash', 'voters', 'flaggers', 'deleteKeyHash', 'creator', 'merges', 'photoBy', 'noteBy', 'rechecks'] }
       ]).toArray()).map(toPinDoc);
     } else {
       results = pins.filter(p => Object.entries(filter).every(([k, v]) =>
@@ -761,38 +780,73 @@ function ownsPin(pin, req) {
   return crypto.timingSafeEqual(Buffer.from(hashDeleteKey(key)), Buffer.from(pin.deleteKeyHash));
 }
 
-// DELETE /api/pins/:id - The reporter withdraws their own report.
-// If other people also reported or confirmed the hazard it stays on the map, but
-// the reporter's photo, note and identity are removed.
+// The person behind a report or vote, so nobody counts twice
+const personOf = req => (req.user ? req.user.sub : (typeof req.body?.deviceId === 'string' && req.body.deviceId ? req.body.deviceId.slice(0, 64) : null));
+
+// DELETE /api/pins/:id - Somebody withdraws their own report. If other people also reported
+// or confirmed the hazard it stays on the map, without this person's photo, note and identity.
 app.delete('/api/pins/:id', limiter(10, 60, 'Too many deletions in a short time. Try again later.', true), async (req, res) => {
   try {
     const { id } = req.params;
     const pin = await findHazardDoc(id, NO_PHOTO);
     if (!pin) return res.status(404).json({ success: false, code: 'not_found', message: 'This report no longer exists' });
-    if (!ownsPin(pin, req)) return res.status(403).json({ success: false, code: 'not_owner', message: 'Only the person who sent this report can delete it' });
+    const owner = ownsPin(pin, req);
+    const key = req.body && req.body.deleteKey;
+    const keyHash = typeof key === 'string' && DELETE_KEY_RE.test(key) ? hashDeleteKey(key) : null;
+    const merge = !owner && keyHash ? (pin.merges || []).find(m => m.keyHash === keyHash) : null;
+    if (!owner && !merge) return res.status(403).json({ success: false, code: 'not_owner', message: 'Only the person who sent this report can delete it' });
 
     const pinId = String(pin._id || pin.id);
     const now = new Date().toISOString();
-    const wipe = { photoUrl: null, photoHash: null, description: '', reporterId: 'deleted-user', reporterVerified: false, deleteKeyHash: null, updatedAt: now };
+    const open = [...UNVERIFIED_STATES, 'faded', 'flagged'];
     let deleted = false;
-    let kept = null;
-    if (hazardsCollection) {
-      // The condition is part of the delete, so a vote arriving right now is not lost
-      const r = await hazardsCollection.deleteOne({
-        _id: pin._id,
-        status: { $in: [...UNVERIFIED_STATES, 'faded', 'flagged'] },
-        confirmations: { $lte: 1 },
-        reportCount: { $lte: 1 }
-      });
-      deleted = r.deletedCount === 1;
-      if (!deleted) {
-        await hazardsCollection.updateOne({ _id: pin._id }, { $set: wipe });
-        kept = await publicDoc(pin._id);
+    // Their confirmation goes too, unless it was a separate vote. Three are needed to stay
+    // verified, unless the city approved it.
+    const counted = owner || merge.counted;
+    const person = owner ? pin.creator : merge.by;
+    const left = Math.max(0, (pin.confirmations || 0) - (counted ? 1 : 0));
+    const demoted = pin.status === 'verified' && !pin.approvedBy && left < 3 ? { status: 'provisional' } : {};
+    let wipe;
+    if (owner) {
+      const mine = by => !by || by === pin.deleteKeyHash; // others may have added the photo or note
+      wipe = {
+        reporterId: 'deleted-user', reporterVerified: false, deleteKeyHash: null, creator: null, updatedAt: now, ...demoted,
+        ...(mine(pin.photoBy) ? { photoUrl: null, photoHash: null } : {}), ...(mine(pin.noteBy) ? { description: '' } : {})
+      };
+      if (hazardsCollection) {
+        // The condition is part of the delete, so a vote arriving right now is not lost
+        const r = await hazardsCollection.deleteOne({ _id: pin._id, status: { $in: open }, confirmations: { $lte: 1 }, reportCount: { $lte: 1 } });
+        deleted = r.deletedCount === 1;
+      } else {
+        deleted = open.includes(pin.status) && pin.confirmations <= 1 && pin.reportCount <= 1;
+        if (deleted) pins = pins.filter(p => p !== pin);
       }
     } else {
-      deleted = [...UNVERIFIED_STATES, 'faded', 'flagged'].includes(pin.status) && pin.confirmations <= 1 && pin.reportCount <= 1;
-      if (deleted) pins = pins.filter(p => p !== pin);
-      else kept = Object.assign(pin, wipe);
+      wipe = {
+        updatedAt: now, ...demoted,
+        ...(pin.photoBy === keyHash ? { photoUrl: null, photoHash: null, photoBy: null } : {}), ...(pin.noteBy === keyHash ? { description: '', noteBy: null } : {})
+      };
+      // Nobody is left who reported or confirmed it
+      if (pin.deleteKeyHash === null && pin.merges.length === 1 && left === 0 && open.includes(pin.status)) {
+        if (hazardsCollection) deleted = (await hazardsCollection.deleteOne({ _id: pin._id, confirmations: pin.confirmations })).deletedCount === 1;
+        else { pins = pins.filter(p => p !== pin); deleted = true; }
+      }
+    }
+
+    let kept = null;
+    if (!deleted && hazardsCollection) {
+      await hazardsCollection.updateOne(
+        merge ? { _id: pin._id, 'merges.keyHash': keyHash } : { _id: pin._id },
+        {
+          $set: wipe,
+          $inc: { confirmations: left - (pin.confirmations || 0), reportCount: pin.reportCount > 1 ? -1 : 0 },
+          ...(merge || (counted && person) ? { $pull: { ...(merge ? { merges: { keyHash } } : {}), ...(counted && person ? { voters: person } : {}) } } : {})
+        }
+      );
+      kept = await publicDoc(pin._id);
+    } else if (!deleted) {
+      Object.assign(pin, { merges: (pin.merges || []).filter(m => m !== merge), voters: (pin.voters || []).filter(v => !counted || v !== person), confirmations: left, reportCount: Math.max(1, pin.reportCount - 1) });
+      kept = Object.assign(pin, wipe);
     }
     removeLocalSheetsRecord(pinId);
     if (deleted) await comments.removeForPin(pinId);
@@ -805,13 +859,53 @@ app.delete('/api/pins/:id', limiter(10, 60, 'Too many deletions in a short time.
   }
 });
 
+// Another report of a hazard that is already on the map. A different person counts as a
+// confirmation; the worst severity is kept, and a photo or note fills an empty place.
+const AUTOMATIC = /^(vehicle|background)/;       // reports made by the motion sensor
+const AUTOMATIC_NOTE = /^Detected by phone sensors/;
+async function mergeReport(id, report, person, keyHash) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const pin = await findHazardDoc(id, NO_PHOTO);
+    if (!pin) return null;
+    const hasPhoto = hazardsCollection ? (await publicDoc(pin._id))?.hasPhoto : !!pin.photoUrl;
+    const now = new Date().toISOString();
+    const creator = !!person && pin.creator === person;
+    const earlier = creator ? null : (pin.merges || []).find(m => person && m.by === person);
+    const counted = !!person && !creator && !earlier && !(pin.voters || []).includes(person);
+    const isNew = !creator && !earlier;
+    const by = creator ? pin.deleteKeyHash : earlier ? earlier.keyHash : keyHash;
+    const confirmations = (pin.confirmations || 0) + (counted ? 1 : 0);
+    const update = { updatedAt: now, lastConfirmedAt: now, status: statusAfterVote(pin, confirmations, pin.rejections || 0) };
+    if (update.status === 'verified' && pin.status !== 'verified') update.verifiedAt = now;
+    if (report.severityLevel > (pin.severityLevel || 0)) Object.assign(update, { severity: report.severity, severityLevel: report.severityLevel });
+    if (AUTOMATIC.test(pin.source || '') && !AUTOMATIC.test(report.source)) update.source = report.source; // a person has seen it
+    // Only from somebody who can delete it again, and never bringing hidden content back
+    if (person && !pin.contentHidden && !pin.contentFlags) {
+      if (report.photoUrl && !hasPhoto) Object.assign(update, { photoUrl: report.photoUrl, photoHash: report.photoHash, photoBy: by, contentReviewed: false });
+      if (report.description && !AUTOMATIC_NOTE.test(report.description) && (!pin.description || AUTOMATIC_NOTE.test(pin.description))) Object.assign(update, { description: report.description, noteBy: by, contentReviewed: false });
+    }
+    const entry = person && isNew ? { by: person, keyHash, counted } : null; // what they need to withdraw it
+    if (hazardsCollection) {
+      const r = await hazardsCollection.updateOne(
+        { _id: pin._id, confirmations: pin.confirmations, reportCount: pin.reportCount, status: pin.status, ...(counted ? { voters: { $ne: person } } : {}) },
+        { $set: update, $inc: { confirmations: counted ? 1 : 0, reportCount: isNew ? 1 : 0 }, ...(entry ? { $addToSet: { voters: person }, $push: { merges: entry } } : {}) }
+      );
+      if (!r.matchedCount) continue; // somebody else was faster: look again
+      return { pin: await publicDoc(pin._id), keep: !!entry };
+    }
+    Object.assign(pin, update, { confirmations, reportCount: (pin.reportCount || 1) + (isNew ? 1 : 0) });
+    if (entry) Object.assign(pin, { voters: [...new Set([...(pin.voters || []), person])], merges: [...(pin.merges || []), entry] });
+    return { pin, keep: !!entry };
+  }
+  return null;
+}
+
 // POST /api/pins - Report / Create new hazard pin
 app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res) => {
   try {
     const {
       type = 'pothole',
       severity = 'Moderate',
-      severityLevel = 2,
       latitude,
       longitude,
       speed = 0,
@@ -850,8 +944,8 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
     if (clientKey) {
       const deleteKeyHash = hashDeleteKey(clientKey);
       const sent = hazardsCollection
-        ? toPinDoc(await hazardsCollection.findOne({ deleteKeyHash }))
-        : pins.find(p => p.deleteKeyHash === deleteKeyHash);
+        ? toPinDoc(await hazardsCollection.findOne({ $or: [{ deleteKeyHash }, { 'merges.keyHash': deleteKeyHash }] }))
+        : pins.find(p => p.deleteKeyHash === deleteKeyHash || (p.merges || []).some(m => m.keyHash === deleteKeyHash));
       if (sent) return res.status(200).json({ success: true, repeated: true, message: 'Already received', data: publicPin(sent), deleteKey: clientKey });
     }
 
@@ -871,38 +965,33 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
       }
     }
 
-    // Merge reports of the same hazard within 50m instead of creating a duplicate pin
+    const person = personOf(req);
+    const deleteKey = clientKey || crypto.randomBytes(24).toString('hex');
+    const note = plain(description, 500);
+    const level = ALLOWED_SEVERITIES.indexOf(severity) + 1;
+
+    // The same hazard within 50 m is one hazard, however many people report it
     if (!req.body.allowDuplicate) {
       const dup = await findNearbyDuplicate(type, latFloat, lngFloat, heading);
-      if (dup) {
-        const now = new Date().toISOString();
-        let mergedPin;
-        if (hazardsCollection) {
-          await hazardsCollection.updateOne({ _id: dup._id }, { $inc: { reportCount: 1 }, $set: { updatedAt: now } });
-          mergedPin = await publicDoc(dup._id);
-        } else {
-          dup.reportCount = (dup.reportCount || 1) + 1;
-          dup.updatedAt = now;
-          mergedPin = dup;
-        }
-        broadcastEvent('hazard_status_changed', { pin: mergedPin });
-        return res.status(200).json({ success: true, merged: true, message: 'Merged with existing hazard within 50m', data: publicPin(mergedPin) });
+      const merged = dup && await mergeReport(String(dup._id || dup.id), { severity, severityLevel: level, source: plain(source, 32), photoUrl: rawPhoto, photoHash, description: note }, person, hashDeleteKey(deleteKey));
+      if (merged) {
+        broadcastEvent('hazard_status_changed', { pin: merged.pin });
+        return res.status(200).json({ success: true, merged: true, message: 'Merged with existing hazard within 50m', data: publicPin(merged.pin), ...(merged.keep ? { deleteKey } : {}) });
       }
     }
 
     const resolvedAddress = plain(address, 200) || `${latFloat.toFixed(5)}, ${lngFloat.toFixed(5)}`;
 
-    const deleteKey = clientKey || crypto.randomBytes(24).toString('hex');
     const newPin = {
       type,
       severity,
-      severityLevel: parseInt(severityLevel) || 3,
+      severityLevel: level,
       latitude: latFloat,
       longitude: lngFloat,
       speed: parseFloat(speed) || 0,
       source: plain(source, 32),
       photoUrl: rawPhoto,
-      description: plain(description, 500),
+      description: note,
       address: resolvedAddress,
       depthCm: Number.isFinite(parseFloat(depthCm)) ? parseFloat(depthCm) : null,
       civicStatus: 'pending',
@@ -911,6 +1000,8 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
       reporterVerified: !!req.user,
       photoHash,
       deleteKeyHash: hashDeleteKey(deleteKey),
+      creator: person,
+      voters: person ? [person] : [], // reporting is already a confirmation
       heading,
       status: req.user && req.user.role === 'admin' && req.body.status ? String(req.body.status) : 'provisional',
       confirmations: 1,
@@ -1089,6 +1180,7 @@ app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
 
 // POST /api/pins/:id/feedback - Cast positive or negative confirmation vote
 const VOTE_RADIUS_M = 500;
+const RECHECK_AFTER_DAYS = 30;
 const VOTABLE = [...UNVERIFIED_STATES, 'verified', 'approved', 'flagged', 'faded'];
 
 // Plan rules: 3 confirmations -> verified, 2 rejections -> flagged. A faded hazard that
@@ -1103,7 +1195,7 @@ app.post('/api/pins/:id/feedback', voteLimit, otpAuth.requireUserIfEnabled, asyn
   try {
     const { id } = req.params;
     const { vote } = req.body || {}; // 'confirm' or 'reject'
-    const voter = req.user ? req.user.sub : (typeof req.body?.deviceId === 'string' ? req.body.deviceId.slice(0, 64) : null);
+    const voter = personOf(req);
     if (!['confirm', 'reject'].includes(vote)) {
       return res.status(400).json({ success: false, message: 'Vote must be "confirm" or "reject"' });
     }
@@ -1117,11 +1209,17 @@ app.post('/api/pins/:id/feedback', voteLimit, otpAuth.requireUserIfEnabled, asyn
       if (!Number.isFinite(lat) || !Number.isFinite(lng) || distanceMeters(lat, lng, pin.latitude, pin.longitude) > VOTE_RADIUS_M) {
         return res.status(403).json({ success: false, code: 'too_far', message: `You can vote only within ${VOTE_RADIUS_M} m of the hazard` });
       }
-      if ((pin.voters || []).includes(voter)) return res.status(409).json({ success: false, code: 'already_voted', message: 'You already voted on this hazard' });
+      // Somebody who voted before may answer again when nobody has seen the hazard for a month:
+      // "yes" renews it, "no" turns their earlier confirmation around, once
+      const again = (pin.voters || []).includes(voter);
+      const month = new Date(Date.now() - RECHECK_AFTER_DAYS * 24 * 3600 * 1000).toISOString();
+      if (again && (SEEN_FIELDS.some(f => pin[f] >= month) || (vote === 'reject' && (pin.rechecks || []).includes(voter)))) {
+        return res.status(409).json({ success: false, code: 'already_voted', message: 'You already voted on this hazard' });
+      }
       if (!VOTABLE.includes(pin.status)) return res.status(409).json({ success: false, message: 'This hazard is closed' });
 
       const now = new Date().toISOString();
-      const confirmations = (pin.confirmations || 0) + (vote === 'confirm' ? 1 : 0);
+      const confirmations = Math.max(0, (pin.confirmations || 0) + (vote === 'confirm' ? (again ? 0 : 1) : (again ? -1 : 0)));
       const rejections = (pin.rejections || 0) + (vote === 'reject' ? 1 : 0);
       const update = { confirmations, rejections, status: statusAfterVote(pin, confirmations, rejections), updatedAt: now };
       if (vote === 'confirm') update.lastConfirmedAt = now;
@@ -1130,13 +1228,13 @@ app.post('/api/pins/:id/feedback', voteLimit, otpAuth.requireUserIfEnabled, asyn
       let updated;
       if (hazardsCollection) {
         const r = await hazardsCollection.updateOne(
-          { _id: pin._id, confirmations: pin.confirmations, rejections: pin.rejections, status: pin.status, voters: { $ne: voter } },
-          { $set: update, $addToSet: { voters: voter } }
+          { _id: pin._id, confirmations: pin.confirmations, rejections: pin.rejections, status: pin.status, ...(again ? {} : { voters: { $ne: voter } }) },
+          { $set: update, $addToSet: { voters: voter, ...(again && vote === 'reject' ? { rechecks: voter } : {}) } }
         );
         if (!r.matchedCount) continue;
         updated = await publicDoc(pin._id);
       } else {
-        updated = Object.assign(pin, update, { voters: [...(pin.voters || []), voter] });
+        updated = Object.assign(pin, update, { voters: [...new Set([...(pin.voters || []), voter])], ...(again && vote === 'reject' ? { rechecks: [...(pin.rechecks || []), voter] } : {}) });
       }
       broadcastEvent('hazard_status_changed', { pin: updated });
       return res.json({ success: true, data: publicPin(updated) });
@@ -1706,10 +1804,10 @@ module.exports = {
   _testing: {
     distanceMeters,
     headingDiff,
-    // In-memory only: backdate a pin to test the 7-day fade
+    // In-memory only: backdate a pin to test fading
     agePin(id, days) {
-      const p = pins.find(x => x.id === id);
-      if (p) p.createdAt = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
+      const p = pins.find(x => x.id === id), back = v => v && new Date(Date.parse(v) - days * 24 * 3600 * 1000).toISOString();
+      if (p) for (const f of ['createdAt', 'lastConfirmedAt', 'verifiedAt', 'approvedAt']) p[f] = back(p[f]);
       return !!p;
     }
   }

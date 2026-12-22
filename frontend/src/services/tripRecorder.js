@@ -14,6 +14,7 @@ const HAZARD_PASS_RADIUS_M = 15;
 const MAX_POINTS = 5000;
 const SYNC_MS = 60000;
 const SAVE_MS = 20000;
+const IDLE_MS = 30 * 60000;     // standing this long ends the log
 const SCREEN_ON_MS = 2 * 60000; // keep the screen on this long after the last movement
 
 const read = (k, fallback) => {
@@ -59,12 +60,13 @@ class TripRecorder {
   }
 
   snapshot() {
-    const t = this.trip;
+    const t = this.trip, last = t && t.points[t.points.length - 1];
     if (!t) return { recording: false, points: [], pointCount: 0 };
+    const end = t.endedAt ? Date.parse(t.endedAt) : Date.now();
     return {
       recording: true,
       startedAt: t.startedAt,
-      durationS: Math.max(0, Math.round((Date.now() - Date.parse(t.startedAt)) / 1000)),
+      durationS: t.points.length < 2 ? 0 : Math.max(0, Math.round((end - Date.parse(t.startedAt)) / 1000)),
       distanceM: Math.round(t.distanceM),
       currentSpeedKmh: t.currentSpeedKmh,
       avgSpeedKmh: t.movingTimeS > 0 ? +((t.distanceM / t.movingTimeS) * 3.6).toFixed(1) : 0,
@@ -73,7 +75,7 @@ class TripRecorder {
       accuracy: t.accuracy,
       points: t.points,
       pointCount: t.points.length,
-      last: t.points[t.points.length - 1] || null,
+      last: last || null,
       hazardsPassed: t.hazardsPassed.length,
       detections: t.detections
     };
@@ -91,7 +93,7 @@ class TripRecorder {
     this.unsubscribe = location.subscribe((_, pos) => pos && this.addFix(pos));
     window.addEventListener('roadbump:autoHazardDetected', this.onDetection);
     document.addEventListener('visibilitychange', this.onHide);
-    this.clock = setInterval(() => this.notify(), 1000);
+    this.clock = setInterval(() => { this.endIfIdle(Date.now()); this.notify(); }, 1000);
     this.syncTimer = setInterval(() => this.sync(), SYNC_MS);
   }
 
@@ -124,7 +126,16 @@ class TripRecorder {
     this.wakeLock = null;
   }
 
+  // After half an hour without movement the log is finished, ending where the movement did
+  endIfIdle(now) {
+    const t = this.trip, last = t && t.points[t.points.length - 1];
+    if (!last || t.points.length < 2 || now - last.t < IDLE_MS) return;
+    t.endedAt = new Date(last.t).toISOString();
+    this.reset();
+  }
+
   addFix(pos) {
+    this.endIfIdle(pos.timestamp || Date.now());
     const t = this.trip;
     if (!t) return;
     const c = pos.coords;
@@ -153,6 +164,11 @@ class TripRecorder {
       if (!moving) { t.currentSpeedKmh = 0; return; }
       if (gpsSpeed === null) point.speedKmh = +derived.toFixed(1);
       if (point.heading === null && d >= 5) point.heading = Math.round(bearingDegrees(prev.lat, prev.lng, point.lat, point.lng));
+      if (t.points.length === 1) {
+        // The log starts with the first movement, not with the wait before it
+        t.startedAt = new Date(dt < 120 ? prev.t : now).toISOString();
+        if (dt >= 120) prev.t = now - 1000;
+      }
       t.distanceM += d;
       if (dt < 120) t.movingTimeS += dt; // a longer gap means the app was closed or standing
       if (point.speedKmh < 250) t.maxSpeedKmh = Math.max(t.maxSpeedKmh, point.speedKmh);
@@ -223,7 +239,7 @@ class TripRecorder {
   async reset() {
     const t = this.trip;
     if (!t) return null;
-    const summary = { ...this.summary(t, new Date().toISOString()), uploaded: false };
+    const summary = { ...this.summary(t, t.endedAt || new Date().toISOString()), uploaded: false };
     this.trip = emptyTrip();
     this.persist(true);
     this.notify();

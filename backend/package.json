@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dev": "nodemon index.js",
+    "dev": "node --watch index.js",
     "seed": "node seed.js",
     "test": "node test/api.test.js"
   },
@@ -20,12 +20,9 @@
     "express-rate-limit": "^8.7.6",
     "firebase-admin": "^14.5.0",
     "helmet": "^9.0.0",
-    "mongodb": "^6.8.0",
-    "node-cron": "^3.0.3",
+    "mongodb": "^7.10.1",
+    "node-cron": "^4.6.0",
     "pdfkit": "^0.20.2"
-  },
-  "devDependencies": {
-    "nodemon": "^3.1.14"
   },
   "engines": {
     "node": ">=20"

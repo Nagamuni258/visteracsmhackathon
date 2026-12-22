@@ -82,6 +82,8 @@ public class HazardDetectionService extends Service implements SensorEventListen
     private long lastMoved = 0, lastRetry = 0, listTime = 0;
     private Location lastLocation, headingAnchor, listCenter;
     private double heading = Double.NaN;
+    private final SpeedEstimator estimator = new SpeedEstimator(); // some phones give no speed
+    private double speedKmh = 0;
 
     @Override
     public void onCreate() {
@@ -184,6 +186,8 @@ public class HazardDetectionService extends Service implements SensorEventListen
     public void onLocationChanged(Location loc) {
         long now = System.currentTimeMillis();
         lastLocation = loc;
+        double estimate = estimator.push(loc.getLatitude(), loc.getLongitude(), loc.getAccuracy(), loc.getTime());
+        speedKmh = loc.hasSpeed() ? loc.getSpeed() * 3.6 : estimate;
         updateHeading(loc);
         if (speedKmh() >= MOVING_KMH) {
             lastMoved = now;
@@ -217,7 +221,7 @@ public class HazardDetectionService extends Service implements SensorEventListen
     }
 
     private double speedKmh() {
-        return lastLocation != null && lastLocation.hasSpeed() ? lastLocation.getSpeed() * 3.6 : 0;
+        return speedKmh;
     }
 
     // ------------------------------------------------------------- warnings
@@ -241,7 +245,8 @@ public class HazardDetectionService extends Service implements SensorEventListen
     private void warn(NearbyHazards.Warning w) {
         int level = Math.max(1, Math.min(4, w.hazard.level));
         vibrate(level);
-        String phrase = prefs.getString("phrase_" + w.hazard.type, prefs.getString("phrase_hazard", "Hazard ahead, {m} meters"));
+        String kind = w.hazard.unconfirmed ? "maybe_" : "phrase_";
+        String phrase = prefs.getString(kind + w.hazard.type, prefs.getString(kind + "hazard", "Hazard ahead, {m} meters"));
         String text = phrase.replace("{m}", String.valueOf(Math.max(10, Math.round(w.distance / 10f) * 10)));
         Notices.hazardAhead(this, w.hazard.id, text);
         if (quietHours()) return;

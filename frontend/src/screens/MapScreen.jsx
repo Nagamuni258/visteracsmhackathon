@@ -4,11 +4,11 @@ import 'leaflet/dist/leaflet.css';
 import { api, HYD_DEFAULT_COORDS } from '../api';
 import { isMyReport } from '../utils/myReports';
 import { shareText } from '../utils/nativeBridge';
-import { distanceMeters, formatDistance } from '../utils/geo';
+import { distanceMeters, formatDistance, isStale, lastSeen } from '../utils/geo';
 import { location } from '../services/location';
 import { pinStore, pinId } from '../services/pinStore';
 import Comments from '../components/Comments';
-import { useService, TYPE_ICON, SEVERITY_COLORS } from '../components/ui';
+import { useService, hazardName, TYPE_ICON, SEVERITY_COLORS } from '../components/ui';
 import { t } from '../i18n';
 import { createTileLayer, TILE_PROVIDERS, DEFAULT_PROVIDER, downloadArea, countAreaTiles } from '../utils/tileCache';
 
@@ -465,7 +465,7 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <h3 className="text-base font-extrabold text-slate-900 truncate">{typeLabel(sel.type)}</h3>
+                  <h3 className="text-base font-extrabold text-slate-900 truncate">{hazardName(sel)}</h3>
                   <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${STATUS_STYLE[sel.status] || 'bg-amber-50 text-amber-700 border-amber-200'}`}>
                     {t(`status.${sel.status || 'unverified'}`)}
                   </span>
@@ -497,6 +497,8 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
 
             {sel.contentHidden && <p className="text-xs text-slate-600">{t('flag.hidden')}</p>}
             {sel.description && <p className="text-sm text-slate-700 bg-slate-50 rounded-xl px-3 py-2 break-words">{sel.description}</p>}
+
+            {isStale(sel) && <p className="text-xs font-semibold text-amber-800 bg-amber-50 rounded-xl px-3 py-2">{t('stale.note', { date: new Date(lastSeen(sel)).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) })}</p>}
 
             {/* Your own report: delete it instead of voting on it */}
             {selMine ? (confirmDeleteId === pinKey(sel) ? (

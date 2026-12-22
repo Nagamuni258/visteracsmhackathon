@@ -43,3 +43,31 @@ export function hazardAhead(pins, position, rangeM) {
 
 // Warn about 12 seconds before reaching the hazard: 50 m on foot, 200 m at 60 km/h and above
 export const alertRange = speedKmh => Math.min(200, Math.max(50, (speedKmh / 3.6) * 12));
+
+// Only a motion sensor has noticed it so far: it may be nothing, and warnings say so
+export const isUnconfirmed = pin => /^(vehicle|background)/.test(pin.source || '') && (pin.confirmations || 1) < 2 && !['verified', 'approved'].includes(pin.status);
+
+// A confirmed hazard nobody has seen for 60 days. The server lets it fade after 90.
+const STALE_MS = 60 * 24 * 3600 * 1000;
+export const lastSeen = pin => Math.max(0, ...[pin.createdAt, pin.lastConfirmedAt, pin.verifiedAt, pin.approvedAt].map(v => Date.parse(v) || 0));
+export const isStale = (pin, now = Date.now()) => ['verified', 'approved'].includes(pin.status) && pin.civicStatus !== 'resolved' && lastSeen(pin) > 0 && now - lastSeen(pin) > STALE_MS;
+
+// Speed from the positions of the last seconds, for phones that do not report it. The wander
+// of a phone that stands still stays within the position's own error, so it counts as zero.
+export class SpeedEstimator {
+  constructor() { this.fixes = []; this.kmh = 0; }
+
+  push(latitude, longitude, accuracy, timeMs) {
+    this.fixes = this.fixes.filter(f => timeMs - f.t <= 8000 && f.t < timeMs);
+    const from = this.fixes[0];
+    this.fixes.push({ latitude, longitude, t: timeMs });
+    if (!from) this.kmh = 0; // the first position, or the first after a gap
+    else if (timeMs - from.t >= 2500) {
+      const d = distanceMeters(from.latitude, from.longitude, latitude, longitude), kmh = (d / (timeMs - from.t)) * 3600;
+      if (d <= Math.max(6, accuracy || 0)) this.kmh = 0;
+      else if (kmh < 200) this.kmh = kmh;
+      else this.fixes = [this.fixes.at(-1)]; // a jump is not a speed: measure again from here
+    }
+    return this.kmh;
+  }
+}
