@@ -27,6 +27,7 @@ import java.util.Map;
 /**
  * JS bridge for HazardDetectionService.
  *   start(config)  configure(config)  stop()  isRunning()  speak({ text, lang })  share({ title, text })
+ *   testNotification() -> { shown }   addListener('openPin', cb) -> { id }  a notification was tapped
  *   addListener('hazard', cb)  -> { type, confidence, latitude, longitude }
  *   addListener('reportSaved', cb)  a report was accepted; collect its delete key
  *   getReportKeys() -> { keys: { pinId: deleteKey } }   removeReportKeys({ ids })
@@ -55,6 +56,22 @@ public class HazardServicePlugin extends Plugin {
         IntentFilter f = new IntentFilter(HazardDetectionService.ACTION_HAZARD);
         f.addAction(HazardDetectionService.ACTION_REPORT_SAVED);
         ContextCompat.registerReceiver(getContext(), receiver, f, ContextCompat.RECEIVER_NOT_EXPORTED);
+        if (getActivity() != null) openFrom(getActivity().getIntent());
+    }
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        openFrom(intent);
+    }
+
+    private void openFrom(Intent intent) {
+        String id = intent == null ? null : intent.getStringExtra(Notices.EXTRA_PIN);
+        if (id == null) return;
+        intent.removeExtra(Notices.EXTRA_PIN); // once, not again when the screen is rebuilt
+        JSObject d = new JSObject();
+        d.put("id", id);
+        notifyListeners("openPin", d, true); // kept until the web app has started
     }
 
     // Opening the app also sends reports left over from an offline drive
@@ -74,12 +91,14 @@ public class HazardServicePlugin extends Plugin {
             .putString("apiBase", call.getString("apiBase", ""))
             .putString("deviceId", call.getString("deviceId", "android-service"))
             .putString("token", call.getString("token", ""))
+            .putBoolean("notify", Boolean.TRUE.equals(call.getBoolean("notify", true)))
+            .putString("watch", call.getArray("watch", new JSArray()).toString())
             .putBoolean("voice", Boolean.TRUE.equals(call.getBoolean("voice", true)))
             .putInt("quietStart", call.getInt("quietStart", 22))
             .putInt("quietEnd", call.getInt("quietEnd", 5))
             .putString("speechLang", call.getString("speechLang", "en-IN"))
             .putFloat("speedGateKmh", call.getDouble("speedGateKmh", 10.0).floatValue())
-            .putFloat("thresholdG", call.getDouble("thresholdG", 0.35).floatValue());
+            .putFloat("thresholdG", call.getDouble("thresholdG", 0.45).floatValue());
         // Texts in the app's language: phrase_pothole, name_pothole, textTitle, ...
         JSObject texts = call.getObject("texts", new JSObject());
         for (Iterator<String> it = texts.keys(); it.hasNext(); ) {
@@ -87,6 +106,7 @@ public class HazardServicePlugin extends Plugin {
             e.putString(k, texts.optString(k));
         }
         e.apply();
+        NewsJob.schedule(getContext());
     }
 
     /** Settings changed while the service is running; it reads them on every use. */
@@ -94,6 +114,13 @@ public class HazardServicePlugin extends Plugin {
     public void configure(PluginCall call) {
         saveConfig(call);
         call.resolve();
+    }
+
+    @PluginMethod
+    public void testNotification(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("shown", Notices.test(getContext()));
+        call.resolve(r);
     }
 
     /** { text, lang } -> { spoken }: false when the phone has no voice for the language. */

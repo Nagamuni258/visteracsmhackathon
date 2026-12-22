@@ -25,14 +25,17 @@
   <tr><td>Motion sensor readings</td><td>While detection is running</td><td>Detect bumps on the phone. Raw readings stay on the device; only detected hazards are sent</td></tr>
   <tr><td>Photos</td><td>Only when you take or choose one in the Report screen</td><td>Evidence for a hazard report. A fingerprint of the photo is stored to reject duplicate uploads</td></tr>
   <tr><td>Phone number</td><td>Only if you sign in</td><td>Send a one-time login code. We store a one-way identifier derived from it, not the number on your reports</td></tr>
-  <tr><td>Random device ID</td><td>On first launch</td><td>Limit each device to one vote per hazard</td></tr>
+  <tr><td>Comments</td><td>Only when you write one</td><td>Shown to everybody on that hazard, without your name. Stored with your account or a one-way identifier of this phone, so that only you can delete them</td></tr>
+  <tr><td>Hazards you reported or commented on</td><td>About every half hour, if notifications are on</td><td>The app asks our server whether anything is new about them, also when it is closed. The question is not stored and contains no location</td></tr>
+  <tr><td>Random device ID</td><td>On first launch</td><td>Limit each device to one vote per hazard, recognise your own comments</td></tr>
   <tr><td>Movement log (GPS points, speed, distance)</td><td>While the HUD is open</td><td>Show your route and speed. It is sent to our server and stored with your account or, if you are not signed in, with the random device ID</td></tr>
 </table>
 
 <h2>Who sees it</h2>
-<p>Hazard reports (type, location, severity, photo) are public to other RoadBump users and may be shared with municipal road departments to get them fixed. Your phone number, device ID and movement log are never shown to other users. We do not sell personal data or use it for advertising.</p>
+<p>Hazard reports (type, location, severity, photo) and comments are public to other RoadBump users and may be shared with municipal road departments to get them fixed. Your phone number, device ID and movement log are never shown to other users. We do not sell personal data or use it for advertising.</p>
 
-<h2>Offensive or private photos</h2>
+<h2>Offensive or private photos and comments</h2>
+<p>Next to a comment, tap the three dots and choose <b>Report</b>, or <b>Report and hide this person</b> to stop seeing anything they write. After complaints from two people a comment is hidden until we have checked it. Insults, names, phone numbers, links and advertising are not allowed.</p>
 <p>Tap a hazard on the Map and choose <b>Report photo or note</b>. After complaints from two people the photo and note are hidden until we have checked them. You can also email us.</p>
 
 <h2>Map images</h2>
@@ -42,12 +45,13 @@
 <p>If the app crashes, it sends the error message, technical stack trace, screen name, app version, platform and language to our server so we can fix it. Location coordinates and web addresses are removed before storage, and no account, phone number or device ID is attached. Turn this off in Settings → Send crash reports.</p>
 
 <h2>Retention</h2>
-<p>Reports made without internet are kept on your phone until they can be sent; background detection reports are dropped after 7 days. Unconfirmed hazard reports fade from the map after 7 days. Movement logs are kept until you delete them or your account.</p>
+<p>Reports made without internet are kept on your phone until they can be sent; background detection reports are dropped after 7 days. Unconfirmed hazard reports fade from the map after 7 days. Comments are kept until you delete them, or until the hazard's report is deleted. Movement logs are kept until you delete them or your account.</p>
 
 <h2>Deleting your data</h2>
 <p>To remove a report you sent, tap it on the <b>Map</b> and choose <b>Delete my report</b>. This works without signing in, on the phone that sent it. If other people also reported or confirmed the hazard, it stays on the map but your photo and note are removed. This includes reports sent automatically by background detection.</p>
+<p>To delete a comment, tap the three dots next to it and choose <b>Delete</b>, on the phone or account that wrote it.</p>
 <p>To delete your movement logs, open <b>Settings → Delete movement logs</b>. This works without signing in and removes them from your phone and our server.</p>
-<p>To delete an account, open <b>Settings → Delete account</b>. This deletes your movement logs, removes your votes, and detaches your name from your hazard reports (the reports stay on the map anonymously because other drivers rely on them). You can also email the contact below to request deletion.</p>
+<p>To delete an account, open <b>Settings → Delete account</b>. This deletes your movement logs and comments, removes your votes, and detaches your name from your hazard reports (the reports stay on the map anonymously because other drivers rely on them). You can also email the contact below to request deletion.</p>
 
 <h2>Permissions</h2>
 <p>Location, camera, notifications and motion sensors are requested only when a feature needs them, and you can turn them off in Android settings at any time. The app keeps working without sign-in; reporting and voting may require it.</p>

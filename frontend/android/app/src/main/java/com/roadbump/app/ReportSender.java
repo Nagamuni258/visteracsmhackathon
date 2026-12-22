@@ -56,24 +56,38 @@ final class ReportSender {
 
     interface Body { void received(String body); }
 
-    /** GET from the API, off the main thread, answer delivered on the main thread. Failures are ignored. */
+    /** GET from the API. Failures are ignored. */
     static void get(Context context, String path, Body to) {
-        Context ctx = context.getApplicationContext();
-        String apiBase = ctx.getSharedPreferences(HazardDetectionService.PREFS, Context.MODE_PRIVATE).getString("apiBase", "");
-        if (apiBase.isEmpty()) return;
+        request(context, path, null, body -> { if (body != null) to.received(body); });
+    }
+
+    /** GET, or POST when there is something to send. Runs off the main thread, answers on it; null when it failed. */
+    static void request(Context context, String path, JSONObject send, Body to) {
+        SharedPreferences cfg = context.getApplicationContext().getSharedPreferences(HazardDetectionService.PREFS, Context.MODE_PRIVATE);
+        String apiBase = cfg.getString("apiBase", ""), token = cfg.getString("token", "");
         READ.execute(() -> {
+            String answer = null;
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL(apiBase + path).openConnection();
+                c.setInstanceFollowRedirects(false);
                 c.setConnectTimeout(15_000);
                 c.setReadTimeout(75_000);
-                String body = c.getResponseCode() == 200 ? read(c.getInputStream(), 4_000_000) : null;
-                if (body != null) new Handler(Looper.getMainLooper()).post(() -> to.received(body));
+                if (send != null) {
+                    c.setRequestMethod("POST");
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", "application/json");
+                    if (!token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
+                    try (OutputStream os = c.getOutputStream()) { os.write(send.toString().getBytes(StandardCharsets.UTF_8)); }
+                }
+                if (c.getResponseCode() == 200) answer = read(c.getInputStream(), 4_000_000);
             } catch (Exception e) {
-                Log.w(TAG, "GET failed: " + e);
+                Log.w(TAG, path + " failed: " + e);
             } finally {
                 if (c != null) c.disconnect();
             }
+            String result = answer;
+            new Handler(Looper.getMainLooper()).post(() -> to.received(result));
         });
     }
 

@@ -10,18 +10,32 @@ const write = (map) => {
   try { localStorage.setItem(KEY, JSON.stringify(map)); return true; } catch { return false; /* storage full */ }
 };
 
+// Hazards this phone reported or commented on, newest first: news about them is shown as
+// notifications. `roadbump:watchChanged` tells the native side to update its list.
+const COMMENTED = 'roadbump_commented';
+const commented = () => { try { return JSON.parse(localStorage.getItem(COMMENTED) || '[]') || []; } catch { return []; } };
+const changed = () => { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('roadbump:watchChanged')); };
+export const watchedIds = () => [...new Set([...commented(), ...Object.keys(read()).reverse()])].slice(0, 100);
+export const watchHazard = id => {
+  try { localStorage.setItem(COMMENTED, JSON.stringify([id, ...commented().filter(x => x !== id)].slice(0, 50))); } catch { /* storage full */ }
+  changed();
+};
+
 // Adds { id: key } pairs (newest last); returns false if they could not be stored
 export const rememberReports = (found) => {
   const fresh = Object.entries(found).filter(([id, key]) => id && key);
   if (!fresh.length) return true;
   const ids = new Set(fresh.map(([id]) => id));
   const old = Object.entries(read()).filter(([id]) => !ids.has(id));
-  return write(Object.fromEntries([...old, ...fresh].slice(-MAX)));
+  const stored = write(Object.fromEntries([...old, ...fresh].slice(-MAX)));
+  changed();
+  return stored;
 };
 export const forgetReport = (id) => {
   const map = read();
   delete map[String(id)];
   write(map);
+  changed();
 };
 export const reportKey = (id) => read()[String(id)];
 export const isMyReport = (id) => !!id && Object.hasOwn(read(), String(id));

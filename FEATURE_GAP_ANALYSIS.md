@@ -8,7 +8,7 @@
 | Gap | Now | Where |
 |-----|-----|-------|
 | Community auto-status | Votes reach the server; 3 confirms → verified, 2 rejects → flagged; one vote per device/user; live SSE update | `backend/index.js` feedback route, `MapScreen.jsx` |
-| 4-class ML classifier | MLP trained on **synthetic** waveforms (98% on synthetic test set, unproven on real roads); same weights run in JS and Java | `ml/train_classifier.py`, `frontend/public/models/hazardModel.json`, `src/ml/hazardClassifier.js`, `HazardModel.java` |
+| 4-class ML classifier | MLP trained on **simulated drives** (91% on new simulated bumps, unproven on real roads); same weights run in JS and Java | `ml/train_classifier.mjs`, `ml/simulate.mjs`, `frontend/public/models/hazardModel.json`, `src/ml/hazardClassifier.js`, `HazardModel.java` |
 | Background 100Hz service | Android foreground service (accelerometer + GPS, speed-gated ≥10 km/h) classifies and reports with screen off | `HazardDetectionService.java`, `HazardServicePlugin.java`, settings toggle |
 | Native app | Native Java plugins inside the Capacitor app (not a full Kotlin/Compose rewrite) | `frontend/android/app/src/main/java/com/roadbump/app/` |
 | OTP phone auth | `/api/auth/otp/*`, HMAC tokens, dev / Twilio / MSG91 providers, `REQUIRE_AUTH` switch | `backend/services/otpAuthService.js`, `LoginSheet.jsx` |

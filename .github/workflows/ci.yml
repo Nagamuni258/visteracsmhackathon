@@ -55,28 +55,6 @@ jobs:
           path: frontend/dist
           retention-days: 7
 
-  model:
-    name: Classifier parity (Python vs model file)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install numpy
-      - name: Python features reproduce the fixture in hazardModel.json
-        run: |
-          python - <<'EOF'
-          import json, sys
-          import numpy as np
-          sys.path.insert(0, 'ml')
-          import train_classifier as t
-          m = json.load(open('frontend/public/models/hazardModel.json'))
-          f = t.features(np.array(m['selfTest']['window']))
-          assert np.allclose(f, m['selfTest']['features'], atol=1e-4), 'feature code drifted from the shipped model'
-          print('parity ok')
-          EOF
-
   android:
     name: Android debug build
     runs-on: ubuntu-latest

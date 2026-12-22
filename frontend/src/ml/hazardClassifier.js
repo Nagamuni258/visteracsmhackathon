@@ -1,41 +1,31 @@
-// ============================================================================
-// RoadBump 4-class impact classifier (pothole / speed-breaker / metal-plate /
-// flat-road). Runs the MLP trained by ml/train_classifier.py, whose weights
-// live in public/models/hazardModel.json.
-//
-// extractFeatures() MUST match features() in ml/train_classifier.py and
-// HazardModel.java -- the model JSON carries a selfTest fixture that
-// verifyModel() checks on load.
-// ============================================================================
+// Names a bump: pothole, speed breaker, metal plate or just the road (flat-road). A small
+// neural network trained by ml/train_classifier.mjs; weights in public/models/hazardModel.json.
+// extractFeatures() has a twin in HazardModel.java; the model file carries a self-test that
+// both check when they load it.
 
 let model = null;
 let loading = null;
 
+// Describes the shape of the bump, whatever its strength, plus the strength itself
 export function extractFeatures(w) {
-  const n = w.length;
-  let mx = -Infinity, mn = Infinity, sumAbs = 0, sumSq = 0, sum = 0;
-  let amax = 0, amin = 0, maxAbs = 0, above = 0, zc = 0, firstSq = 0;
+  const n = w.length, PARTS = 8;
+  let peak = 1e-9;
+  for (const v of w) peak = Math.max(peak, Math.abs(v));
+  let max = -Infinity, min = Infinity, sumAbs = 0, sumSq = 1e-9, amax = 0, amin = 0, above = 0, crossings = 0;
+  const parts = new Array(PARTS).fill(0);
   for (let i = 0; i < n; i++) {
-    const v = w[i];
-    if (v > mx) { mx = v; amax = i; }
-    if (v < mn) { mn = v; amin = i; }
-    const a = Math.abs(v);
+    const v = w[i] / peak, a = Math.abs(v);
+    if (v > max) { max = v; amax = i; }
+    if (v < min) { min = v; amin = i; }
     sumAbs += a;
     sumSq += v * v;
-    sum += v;
-    if (a > maxAbs) maxAbs = a;
     if (a > 0.5) above++;
-    if (i < Math.floor(n / 2)) firstSq += v * v;
-    if (i > 0 && (w[i - 1] >= 0) !== (v >= 0)) zc++;
+    if (i > 0 && (w[i - 1] >= 0) !== (v >= 0)) crossings++;
+    parts[Math.floor((i * PARTS) / n)] += v * v;
   }
-  const mean = sum / n;
-  let varSum = 0;
-  for (let i = 0; i < n; i++) varSum += (w[i] - mean) ** 2;
-  const rms = Math.sqrt(sumSq / n);
   return [
-    mx, mn, mx - mn, sumAbs / n, rms, Math.sqrt(varSum / n),
-    zc / (n - 1), amax / (n - 1), amin / (n - 1), (amax - amin) / (n - 1),
-    firstSq / (sumSq + 1e-9), above / n, maxAbs / (rms + 1e-6)
+    max, min, max - min, sumAbs / n, crossings / (n - 1), amax / (n - 1), amin / (n - 1), (amax - amin) / (n - 1),
+    above / n, 1 / Math.sqrt(sumSq / n), Math.log(peak), ...parts.map(p => p / sumSq)
   ];
 }
 
@@ -94,6 +84,9 @@ export async function loadHazardModel(url = 'models/hazardModel.json') {
 export function setHazardModel(m) {
   model = m;
 }
+
+// A simulated bump the model names correctly, for the test buttons
+export const exampleBump = type => (model && model.examples && model.examples[type]) || null;
 
 export function getModelInfo() {
   return model ? { dataSource: model.dataSource, testAccuracy: model.testAccuracy, trainedAt: model.trainedAt, classes: model.classes } : null;

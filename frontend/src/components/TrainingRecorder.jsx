@@ -5,8 +5,8 @@ import { t } from '../i18n';
 // Collect real, labelled vibration windows to retrain the classifier.
 // Each bump that crosses the detector level is captured (never test patterns);
 // the user says what it actually was, and the set is exported as CSV rows
-// `label,s0,...,s49` for `python ml/train_classifier.py --real file.csv`.
-const KEY = 'roadbump_training';
+// `label,s0,...,s79` for `node ml/train_classifier.mjs --real file.csv`.
+const KEY = 'roadbump_training_v2'; // v1 windows were shorter and do not fit the current model
 const LABELS = ['pothole', 'speed-breaker', 'metal-plate', 'flat-road'];
 
 const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { return []; } };

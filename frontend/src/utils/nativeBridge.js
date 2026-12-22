@@ -2,7 +2,8 @@
 // In a plain browser these fall back gracefully.
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { api, getDeviceId, getAuth } from '../api';
-import { collectNativeKeys } from './myReports';
+import { collectNativeKeys, watchedIds } from './myReports';
+import { SENSITIVITY } from './motion';
 import { t, speechLang } from '../i18n';
 
 const AmbientLight = registerPlugin('AmbientLight');
@@ -59,9 +60,10 @@ export async function getLightLevel() {
   return { lowLight: h >= 19 || h < 6, brightness: -1, lux: -1, source: 'clock' };
 }
 
-// What the background service needs to warn in the user's language with the app closed
+// What Android needs to warn and notify in the user's language with the app closed
 function serviceConfig(settings) {
   const texts = { textTitle: t('bg.title'), textWatching: t('bg.watching'), textCount: t('bg.count') };
+  for (const key of ['noticeWarnings', 'noticeNews', 'noticeTap', 'noticeTest', 'noticeTestBody', 'news_comment', 'news_verified', 'news_repaired']) texts[key] = t(`notice.${key}`);
   for (const type of ['pothole', 'speed-breaker', 'metal-plate', 'hazard']) {
     texts[`name_${type}`] = t(`type.${type}`);
     texts[`phrase_${type}`] = t('voice.ahead', { type: t(`type.${type}`), m: '{m}' });
@@ -70,7 +72,8 @@ function serviceConfig(settings) {
   return {
     apiBase: api.getBaseUrl(), deviceId: getDeviceId(), token: getAuth()?.token || '',
     voice: settings.voiceAlerts !== false, quietStart, quietEnd, speechLang: speechLang(), texts,
-    speedGateKmh: settings.speedGateKmH, thresholdG: settings.thresholdG
+    speedGateKmh: settings.speedGateKmH, thresholdG: SENSITIVITY[settings.sensitivity] || SENSITIVITY.normal,
+    notify: settings.notify !== false, watch: watchedIds()
   };
 }
 
@@ -79,8 +82,21 @@ export async function startBackgroundDetection(settings) {
   return HazardService.start(serviceConfig(settings));
 }
 
-export function updateBackgroundSettings(settings) {
+// Also needed while background detection is off: notifications and unsent reports use it
+export function updateNativeSettings(settings) {
   if (isNative()) HazardService.configure(serviceConfig(settings)).catch(() => { /* old APK */ });
+}
+
+// Resolves to true when Android showed it
+export async function testNotification() {
+  try { return (await HazardService.testNotification()).shown; } catch { return false; }
+}
+
+// The user tapped a notification about a hazard
+export function onNotificationTap(cb) {
+  if (!isNative()) return () => {};
+  const handle = HazardService.addListener('openPin', e => cb(e.id));
+  return () => { Promise.resolve(handle).then(h => h && h.remove()); };
 }
 
 // Speaks through Android. Returns false in a browser; calls onSilent when the phone has no

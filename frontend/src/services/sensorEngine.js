@@ -1,14 +1,12 @@
 // Motion sensor -> bump detection -> automatic report, plus the app's sounds, speech and
 // vibration.
 import { api } from '../api';
-import { loadHazardModel, classifyWindow } from '../ml/hazardClassifier';
-import { MotionFilter, Consensus, ShakeDetector, severityFromPeak } from '../utils/motion';
+import { loadHazardModel, classifyWindow, exampleBump } from '../ml/hazardClassifier';
+import { MotionFilter, BumpDetector, ShakeDetector, SENSITIVITY, severityFromPeak } from '../utils/motion';
 import { nativeSpeak } from '../utils/nativeBridge';
 import { t, speechLang } from '../i18n';
 import { location } from './location';
 
-const WINDOW = 50;            // half a second
-const COOLDOWN_MS = 1500;
 const WARM_UP_MS = 2500;      // the first readings after start are unreliable
 const NOTIFY_MS = 100;        // screens need 10 updates a second, not 100
 const PATTERNS = { 1: [80], 2: [120, 80, 120], 3: [200, 100, 200, 100, 200], 4: [400, 100, 400, 100, 400, 100, 400] };
@@ -16,14 +14,12 @@ const PATTERNS = { 1: [80], 2: [120, 80, 120], 3: [200, 100, 200, 100, 200], 4: 
 class SensorEngine {
   constructor() {
     this.listeners = new Set();
-    this.config = { thresholdG: 0.35, minConfidence: 0.6, speedGateKmH: 10, voiceAlerts: true, quietStart: 22, quietEnd: 5 };
-    this.state = { hardwareAvailable: false, currentRms: 0, peakRms: 0, lastClassification: null };
-    this.waveformBuffer = new Array(WINDOW).fill(0);
+    this.config = { thresholdG: SENSITIVITY.normal, speedGateKmH: 10, voiceAlerts: true, quietStart: 22, quietEnd: 5 };
+    this.state = { hardwareAvailable: false, jolt: 0, peak: 0, level: SENSITIVITY.normal, noise: 0, lastClassification: null };
     this.filter = new MotionFilter();
-    this.consensus = new Consensus();
+    this.detector = new BumpDetector();
     this.shake = new ShakeDetector();
     this.captures = [];
-    this.lastTrigger = 0;
     this.lastNotify = 0;
     this.onMotion = this.onMotion.bind(this);
   }
@@ -46,7 +42,7 @@ class SensorEngine {
     if (!a || a.x === null || a.y === null || a.z === null) return;
     if (Math.hypot(a.x, a.y, a.z) < 1) return; // empty reading during start-up
     this.state.hardwareAvailable = true;
-    if (this.simulating) return;
+    if (this.test) return;
     const now = performance.now();
     const samples = this.filter.push(a.x, a.y, a.z, now);
     if (now < this.readyAt) return;
@@ -54,56 +50,52 @@ class SensorEngine {
     for (const g of samples) this.addSample(g);
   }
 
-  addSample(g) {
-    const buf = this.waveformBuffer;
-    buf.shift();
-    buf.push(g);
-    let sum = 0;
-    for (const v of buf) sum += v * v;
-    const rms = Math.sqrt(sum / WINDOW);
-    this.state.currentRms = rms;
-    this.state.peakRms = Math.max(rms, this.state.peakRms * 0.999);
+  get waveform() { return (this.test || this.detector).window; }
 
-    if (this.consensus.active) {
-      this.peak = Math.max(this.peak, Math.abs(g));
-      const vote = this.consensus.step(() => classifyWindow(buf), this.config.minConfidence);
-      if (vote !== undefined) this.finish(vote);
-    } else if (rms >= this.config.thresholdG && Date.now() - this.lastTrigger > COOLDOWN_MS) {
-      this.lastTrigger = Date.now();
-      this.peak = Math.max(...buf.map(Math.abs));
-      this.consensus.begin();
-    }
-    this.notify();
+  addSample(g) {
+    const detector = this.test || this.detector, s = this.state;
+    const bump = detector.push(g, this.test ? [0, 0, 1] : this.filter.up, this.config.thresholdG, classifyWindow);
+    if (bump) this.finish(bump, detector.window);
+    const now = Date.now();
+    if (now - this.lastNotify < NOTIFY_MS) return;
+    this.lastNotify = now;
+    s.jolt = Math.max(...detector.window.slice(-50).map(Math.abs)); // strongest in the last half second
+    s.peak = Math.max(s.jolt, s.peak * 0.99);
+    s.level = detector.level(this.config.thresholdG);
+    s.noise = detector.noise;
+    this.listeners.forEach(fn => fn(s));
   }
 
   // The bump is over: keep it for training, then report it if it was one and we are driving
-  finish(vote) {
-    const speedKmh = location.state.fix ? location.state.speedKmh : null;
-    const severity = severityFromPeak(this.peak);
-    const shown = vote || classifyWindow(this.waveformBuffer);
-    if (shown) {
+  finish(bump, window) {
+    const l = location.state, severity = severityFromPeak(bump.peak), gate = this.config.speedGateKmH;
+    const why = bump.handled ? 'handled' : bump.type === 'flat-road' ? 'flat' : !bump.accepted ? 'unsure'
+      : this.test ? 'test' : !l.fix ? 'noGps' : l.speedKmh < gate ? 'slow' : null;
+    if (bump.type) {
       this.state.lastClassification = {
-        type: shown.type, confidence: +shown.confidence.toFixed(2), probabilities: shown.probabilities, ignored: !vote,
-        severity: severity.label, severityLevel: severity.level, peakG: +this.peak.toFixed(2), timestamp: new Date().toISOString()
+        type: bump.type, confidence: +bump.confidence.toFixed(2), probabilities: bump.probabilities, why,
+        severity: severity.label, severityLevel: severity.level, peakG: +bump.peak.toFixed(2), timestamp: new Date().toISOString()
       };
     }
-    if (this.simulating) {
-      if (vote) this.playAlertTone(vote.type, severity.level);
+    if (this.test) {
+      if (bump.accepted) this.playAlertTone(bump.type, severity.level);
       return;
     }
-    const now = Date.now();
-    this.captures = [{
-      id: `${now}`, t: now, window: this.waveformBuffer.map(v => +v.toFixed(4)),
-      predicted: shown ? shown.type : null, speedKmh: speedKmh === null ? null : +speedKmh.toFixed(1)
-    }, ...this.captures].slice(0, 50);
-    this.emitEvent('captured', { count: this.captures.length });
-    if (vote && this.passesSpeedGate()) {
-      this.playAlertTone(vote.type, severity.level);
-      this.report(vote.type, severity, this.peak);
+    if (!bump.handled) {
+      const now = Date.now();
+      this.captures = [{
+        id: `${now}`, t: now, window: window.map(v => +v.toFixed(4)),
+        predicted: bump.type || null, speedKmh: l.fix ? +l.speedKmh.toFixed(1) : null
+      }, ...this.captures].slice(0, 50);
+      this.emitEvent('captured', { count: this.captures.length });
+    }
+    if (bump.accepted && this.passesSpeedGate()) {
+      this.playAlertTone(bump.type, severity.level);
+      this.report(bump.type, severity, bump.peak);
     }
   }
 
-  // Handling the phone at a desk or on foot must not file reports
+  // Bumps while standing or walking must not file reports
   passesSpeedGate() {
     const l = location.state, gate = this.config.speedGateKmH;
     if (l.fix && l.speedKmh >= gate) return true;
@@ -130,26 +122,22 @@ class SensorEngine {
     }
   }
 
-  // Sensor check: feed a made-up bump through the real detector. Never reported.
+  // Sensor check: plays a simulated bump through a second copy of the real detector.
+  // Never reported.
   simulatePattern(type) {
-    if (this.simulating) return;
-    this.simulating = true;
-    this.lastTrigger = 0;
-    this.waveformBuffer.fill(0);
+    if (this.test) return;
+    const quiet = n => Array.from({ length: n }, () => (Math.random() - 0.5) * 0.06);
+    const samples = [...quiet(120), ...(exampleBump(type) || quiet(80).map(v => v * 4)), ...quiet(80)];
+    this.test = new BumpDetector();
     const before = this.state.lastClassification;
-    const shape = {
-      pothole: i => (i < 10 ? -1.1 * Math.sin((Math.PI * i) / 10) : 2.4 * Math.exp(-(i - 10) * 0.24) * Math.cos(2 * Math.PI * 0.11 * (i - 10))),
-      'speed-breaker': i => (i < 34 ? 1.1 * Math.sin((2 * Math.PI * i) / 34) * Math.sqrt(Math.sin((Math.PI * i) / 34)) : 0),
-      'metal-plate': i => (i < 26 ? 1.7 * Math.exp(-i * 0.07) * Math.sin(2 * Math.PI * 0.28 * i) : 0)
-    }[type] || (() => 0);
     let i = 0;
     const timer = setInterval(() => {
-      for (let k = 0; k < 4 && i < 100; k++, i++) this.addSample(shape(i) + (Math.random() - 0.5) * 0.08);
-      if (i < 100) return;
+      for (let k = 0; k < 8 && i < samples.length; k++, i++) this.addSample(samples[i]);
+      if (i < samples.length) return;
       clearInterval(timer);
-      if (this.state.lastClassification === before) this.finish(null); // too weak to start the detector
-      this.simulating = false;
-      this.waveformBuffer.fill(0);
+      if (this.state.lastClassification === before) this.finish({ ...classifyWindow(this.test.window), peak: 0.1, accepted: false }, this.test.window);
+      this.test = null;
+      this.lastNotify = 0;
     }, 40);
   }
 
@@ -221,13 +209,6 @@ class SensorEngine {
   subscribe(fn) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
-  }
-
-  notify() {
-    const now = Date.now();
-    if (now - this.lastNotify < NOTIFY_MS) return;
-    this.lastNotify = now;
-    this.listeners.forEach(fn => fn(this.state));
   }
 
   emitEvent(name, detail) {

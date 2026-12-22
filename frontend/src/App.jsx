@@ -2,10 +2,11 @@ import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 
 import { api, getDeviceId } from './api';
 import { sensorEngine } from './services/sensorEngine';
 import { location } from './services/location';
-import { pinStore } from './services/pinStore';
+import { pinStore, pinId } from './services/pinStore';
 import { alerts } from './services/alerts';
+import { torch } from './services/torch';
 import { isOwnEvent } from './utils/ownEvent';
-import { isMyReport } from './utils/myReports';
+import { isMyReport, watchedIds } from './utils/myReports';
 import { distanceMeters, formatDistance } from './utils/geo';
 import { setErrorScreen } from './utils/errorReporter';
 import { t } from './i18n';
@@ -15,7 +16,7 @@ import { needsOnboarding } from './components/onboardingState';
 import { loadSettings, saveSettings, applySettings } from './components/settingsStore';
 import {
   getLightLevel, startBackgroundDetection, stopBackgroundDetection,
-  isBackgroundDetectionRunning, onBackgroundHazard, syncBackgroundReportKeys, updateBackgroundSettings
+  isBackgroundDetectionRunning, onBackgroundHazard, onNotificationTap, syncBackgroundReportKeys, updateNativeSettings
 } from './utils/nativeBridge';
 
 // Everything that is not on the first screen loads when it is opened
@@ -55,6 +56,7 @@ export default function App() {
   const toastTimer = useRef(null);
   const settingsRef = useRef(settings);
   const isAdmin = user?.role === 'admin';
+  const light = useService(torch);
 
   const showToast = useCallback(message => {
     clearTimeout(toastTimer.current); // a new message gets its full time
@@ -76,12 +78,26 @@ export default function App() {
       if (!cfg.user && api.getUser()) { api.signOut(); setUser(null); } // the sign-in expired
       if (cfg.required && !cfg.user) setSheet('login');
     }).catch(() => {});
-    isBackgroundDetectionRunning().then(on => { setBackground(on); if (on) updateBackgroundSettings(settingsRef.current); });
+    isBackgroundDetectionRunning().then(setBackground);
+    const tellNative = () => updateNativeSettings(settingsRef.current);
+    tellNative();
+    window.addEventListener('roadbump:watchChanged', tellNative);
     const stops = [
+      () => window.removeEventListener('roadbump:watchChanged', tellNative),
+      onNotificationTap(async id => {
+        const pin = pinStore.state.pins.find(p => pinId(p) === id) || await api.getPin(id).catch(() => null);
+        if (!pin) return showToast(t('toast.hazardGone'));
+        setSheet(null);
+        return openMap(pin);
+      }),
       syncBackgroundReportKeys(),
       onBackgroundHazard(h => showToast(t('toast.background', { type: typeName(h.type) }))),
       pinStore.onEvent(async e => {
         const { pin } = e, here = location.state;
+        if (e.type === 'hazard_comments_changed') {
+          if (e.added && settingsRef.current.notify !== false && watchedIds().includes(pinId(pin)) && !(await isOwnEvent(e.source, getDeviceId()))) showToast(t('toast.comment', { type: typeName(pin.type) }));
+          return;
+        }
         if (!pin || !here.fix) return;
         const distance = distanceMeters(here.latitude, here.longitude, pin.latitude, pin.longitude);
         if (distance > NEARBY_M) return; // other neighbourhoods are not this driver's business
@@ -94,7 +110,7 @@ export default function App() {
       })
     ];
     return () => stops.forEach(stop => stop());
-  }, [onboarding, showToast]);
+  }, [onboarding, showToast, openMap]);
 
   useEffect(() => {
     if (!peer) return undefined;
@@ -128,16 +144,17 @@ export default function App() {
   }, [showToast]);
 
   useEffect(() => { setErrorScreen(tab); }, [tab]);
+  useEffect(() => { if (!onboarding) updateNativeSettings(settingsRef.current); }, [user, onboarding]);
 
   const updateSettings = next => {
     settingsRef.current = next;
     setSettings(next);
     saveSettings(next);
-    if (background) updateBackgroundSettings(next);
+    updateNativeSettings(next);
   };
-  const toggleFlash = () => {
-    updateSettings({ ...settings, nightFlash: !settings.nightFlash });
-    showToast(t(settings.nightFlash ? 'toast.flashOff' : 'toast.flashOn'));
+  const toggleTorch = async () => {
+    const result = await torch.set(!light.on);
+    if (result !== 'ok') showToast(t(`torch.${result}`));
   };
   const toggleBackground = async () => {
     try {
@@ -165,9 +182,9 @@ export default function App() {
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <button type="button" onClick={toggleFlash} aria-label={t('a11y.flash')} aria-pressed={settings.nightFlash}
-              className={`w-12 h-12 flex items-center justify-center rounded-2xl clay-pill active:scale-95 transition-transform ${settings.nightFlash ? 'bg-amber-400 text-amber-950' : 'bg-[#EEF2F7] text-slate-600'}`}>
-              <Icon name={settings.nightFlash ? 'flash_on' : 'flash_off'} className="text-[20px]" />
+            <button type="button" onClick={toggleTorch} aria-label={t('a11y.torch')} aria-pressed={light.on}
+              className={`w-12 h-12 flex items-center justify-center rounded-2xl clay-pill active:scale-95 transition-transform ${light.on ? 'bg-amber-400 text-amber-950' : 'bg-[#EEF2F7] text-slate-600'}`}>
+              <Icon name={light.on ? 'flashlight_on' : 'flashlight_off'} className="text-[20px]" />
             </button>
             <button type="button" onClick={() => setSheet(user ? 'settings' : 'login')} aria-label={user ? user.phoneMasked : t('settings.signIn')}
               className={`w-12 h-12 rounded-2xl clay-pill flex flex-col items-center justify-center active:scale-95 transition-transform ${user ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700'}`}>

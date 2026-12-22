@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { pinStore } from '../services/pinStore';
+import Comments from '../components/Comments';
 import { t } from '../i18n';
 
 // Admin-only municipal console. Everything shown comes from the reports in
@@ -11,7 +12,7 @@ const QUEUES = [
   { id: 'dispatched', label: 'civic.q.dispatched', match: p => p.civicStatus === 'dispatched' },
   { id: 'resolved', label: 'civic.q.resolved', match: p => p.civicStatus === 'resolved' || p.status === 'resolved' },
   { id: 'rejected', label: 'civic.q.rejected', match: p => p.civicStatus === 'rejected' || p.status === 'flagged' },
-  { id: 'content', label: 'civic.q.content', match: p => p.contentFlags > 0 }
+  { id: 'content', label: 'civic.q.content', match: p => p.contentFlags > 0 || p.commentFlags > 0 }
 ];
 const SEVERITY_RANK = { Critical: 4, Severe: 3, Moderate: 2, Minor: 1 };
 const SEVERITY_COLOR = { Critical: '#7f1d1d', Severe: '#ef4444', Moderate: '#f59e0b', Minor: '#10b981' };
@@ -207,6 +208,8 @@ export default function CivicScreen({ onToast, onNavigateToMap }) {
               </div>
               {ai[key(selected)] && <p className="text-xs text-slate-700 whitespace-pre-line bg-blue-50 rounded-xl px-3 py-2">{ai[key(selected)]}</p>}
             </div>
+
+            <Comments key={key(selected)} pin={selected} onToast={onToast} admin />
 
             <label htmlFor="civic-note" className="text-xs font-bold text-slate-600">{t('civic.note')}</label>
             <textarea id="civic-note" rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)}

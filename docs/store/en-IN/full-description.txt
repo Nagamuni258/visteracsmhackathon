@@ -10,6 +10,8 @@ WARNINGS WHILE YOU DRIVE
 A MAP MADE BY ITS USERS
 • See reported hazards near you, with how serious they are
 • Tap "Still there" or "Not there" to keep the map correct
+• Leave a comment to tell others what to watch for
+• Get a notification when your report is confirmed, answered or repaired
 • Confirmed hazards are marked verified; unconfirmed ones fade after 7 days
 
 REPORT IN A FEW TAPS

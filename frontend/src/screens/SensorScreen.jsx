@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { sensorEngine } from '../services/sensorEngine';
 import { getModelInfo, loadHazardModel } from '../ml/hazardClassifier';
+import { SENSITIVITY } from '../utils/motion';
 import { location } from '../services/location';
 import { useService } from '../components/ui';
 import { t } from '../i18n';
@@ -10,11 +11,7 @@ import TrainingRecorder from '../components/TrainingRecorder';
 // actually doing. Test patterns are simulated and never create reports.
 
 const classLabel = c => t(`type.${c}`);
-const SENSITIVITY = [
-  { g: 0.6, id: 'low' },
-  { g: 0.35, id: 'normal' },
-  { g: 0.25, id: 'high' }
-];
+const LEVELS = ['low', 'normal', 'high'];
 
 function StatusRow({ ok, warn, label, value }) {
   const color = ok ? 'text-emerald-600' : warn ? 'text-amber-600' : 'text-slate-500';
@@ -39,7 +36,7 @@ export default function SensorScreen({ onToast, settings, onSettingsChange }) {
     return sensorEngine.subscribe(s => setState({ ...s }));
   }, []);
 
-  // Live waveform of the last 0.5 s (gravity removed)
+  // Live waveform of the last 0.8 s (gravity removed)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
@@ -51,19 +48,19 @@ export default function SensorScreen({ onToast, settings, onSettingsChange }) {
     ctx.scale(dpr, dpr);
     let id;
     const draw = () => {
-      const buf = sensorEngine.waveformBuffer;
-      const w = rect.width, h = rect.height, mid = h / 2, scale = h / 4; // ±2 g fills the box
+      const buf = sensorEngine.waveform;
+      const w = rect.width, h = rect.height, mid = h / 2, scale = h / 3; // ±1.5 g fills the box
       ctx.clearRect(0, 0, w, h);
       ctx.strokeStyle = '#CBD5E1'; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
       [-1, 1].forEach(g => {
-        const y = mid - g * scale * sensorEngine.config.thresholdG;
+        const y = mid - g * scale * sensorEngine.state.level;
         ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
       });
       ctx.setLineDash([]);
       ctx.strokeStyle = '#1A73E8'; ctx.lineWidth = 2; ctx.beginPath();
       buf.forEach((v, i) => {
         const x = (i / (buf.length - 1)) * w;
-        const y = mid - Math.max(-2, Math.min(2, v)) * scale;
+        const y = mid - Math.max(-1.5, Math.min(1.5, v)) * scale;
         if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
       });
       ctx.stroke();
@@ -73,10 +70,11 @@ export default function SensorScreen({ onToast, settings, onSettingsChange }) {
     return () => cancelAnimationFrame(id);
   }, []);
 
-  const setSensitivity = g => {
-    onSettingsChange({ ...settings, thresholdG: g });
-    onToast(t('sensor.sensSet', { level: t(`sensor.${SENSITIVITY.find(s => s.g === g)?.id}`) }));
+  const setSensitivity = id => {
+    onSettingsChange({ ...settings, sensitivity: id });
+    onToast(t('sensor.sensSet', { level: t(`sensor.${id}`) }));
   };
+  const road = state.noise < 0.08 ? 'smooth' : state.noise < 0.16 ? 'uneven' : 'rough';
 
   const c = state.lastClassification;
   const probs = c && c.probabilities ? Object.entries(c.probabilities).sort((a, b) => b[1] - a[1]) : null;
@@ -95,6 +93,7 @@ export default function SensorScreen({ onToast, settings, onSettingsChange }) {
           value={gps.fix ? `±${gps.accuracy} m • ${Math.round(gps.speedKmh)} km/h` : t('sensor.noFix')} />
         <StatusRow ok={fast} warn={!fast}
           label={t('sensor.autoReport')} value={fast ? t('sensor.active') : t('sensor.paused', { kmh: settings.speedGateKmH })} />
+        <StatusRow ok={state.hardwareAvailable && road === 'smooth'} warn={state.hardwareAvailable} label={t('sensor.road')} value={state.hardwareAvailable ? t(`road.${road}`) : t('sensor.waitingMove')} />
         <StatusRow ok={!!model} label={t('sensor.model')}
           value={model ? (model.dataSource === 'synthetic' ? t('sensor.modelSynthetic') : t('sensor.modelReal')) : t('sensor.loading')} />
       </section>
@@ -102,10 +101,10 @@ export default function SensorScreen({ onToast, settings, onSettingsChange }) {
       <section className="bg-white rounded-3xl shadow-sm p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-bold text-slate-700">{t('sensor.live')}</h2>
-          <span className="text-xs font-mono text-slate-500">{t('sensor.nowPeak', { now: state.currentRms.toFixed(2), peak: state.peakRms.toFixed(2) })}</span>
+          <span className="text-xs font-mono text-slate-500">{t('sensor.nowPeak', { now: state.jolt.toFixed(2), peak: state.peak.toFixed(2) })}</span>
         </div>
         <canvas ref={canvasRef} className="w-full h-28 rounded-xl bg-slate-50" aria-label={t('sensor.waveLabel')} />
-        <p className="text-[11px] text-slate-500">{t('sensor.dashed')}</p>
+        <p className="text-[11px] text-slate-600">{t('sensor.dashed', { g: state.level.toFixed(2) })}</p>
       </section>
 
       <section className="bg-white rounded-3xl shadow-sm p-4 flex flex-col gap-3">
@@ -115,8 +114,9 @@ export default function SensorScreen({ onToast, settings, onSettingsChange }) {
             <p className="text-base font-extrabold text-slate-900">
               {classLabel(c.type)}
               <span className="text-xs font-semibold text-slate-500"> • {t('sensor.sure', { p: Math.round((c.confidence || 0) * 100) })}
-                {c.ignored ? ` • ${t('sensor.notReported')}` : ''} • {new Date(c.timestamp).toLocaleTimeString()}</span>
+                {c.why ? ` • ${t('sensor.notReported')}` : ''} • {new Date(c.timestamp).toLocaleTimeString()}</span>
             </p>
+            {c.why && <p className="text-xs text-slate-600">{t(`why.${c.why}`, { kmh: settings.speedGateKmH })}</p>}
             {probs && probs.map(([cls, p]) => (
               <div key={cls} className="flex items-center gap-2 text-xs">
                 <span className="w-24 text-slate-600">{classLabel(cls)}</span>
@@ -157,11 +157,12 @@ export default function SensorScreen({ onToast, settings, onSettingsChange }) {
       <section className="bg-white rounded-3xl shadow-sm p-4 flex flex-col gap-3">
         <h2 className="text-sm font-bold text-slate-700">{t('sensor.sensitivity')}</h2>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t('sensor.sensitivity')}>
-          {SENSITIVITY.map(s => (
-            <button key={s.g} type="button" role="radio" aria-checked={settings.thresholdG === s.g} onClick={() => setSensitivity(s.g)}
-              className={`rounded-2xl border px-2 py-2 text-center ${settings.thresholdG === s.g ? 'border-[#1A73E8] bg-blue-50' : 'border-slate-200'}`}>
-              <span className={`block text-sm font-bold ${settings.thresholdG === s.g ? 'text-[#1A73E8]' : 'text-slate-700'}`}>{t(`sensor.${s.id}`)}</span>
-              <span className="block text-[10px] text-slate-500">{t(`sensor.${s.id}Hint`)}</span>
+          {LEVELS.map(id => (
+            <button key={id} type="button" role="radio" aria-checked={settings.sensitivity === id} onClick={() => setSensitivity(id)}
+              className={`rounded-2xl border px-2 py-2 text-center ${settings.sensitivity === id ? 'border-[#1A73E8] bg-blue-50' : 'border-slate-200'}`}>
+              <span className={`block text-sm font-bold ${settings.sensitivity === id ? 'text-[#1A73E8]' : 'text-slate-700'}`}>{t(`sensor.${id}`)}</span>
+              <span className="block text-[10px] text-slate-600">{t(`sensor.${id}Hint`)}</span>
+              <span className="block text-[10px] font-mono text-slate-600">{t('sensor.from', { g: SENSITIVITY[id] })}</span>
             </button>
           ))}
         </div>

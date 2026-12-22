@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import { tripRecorder } from '../services/tripRecorder';
-import { isNative, openAppSettings } from '../utils/nativeBridge';
+import { isNative, openAppSettings, checkPermissions, requestPermissions, testNotification } from '../utils/nativeBridge';
 import { resetOnboarding } from './onboardingState';
 import { getCacheStats, clearTileCache } from '../utils/tileCache';
 import { t, LANGUAGES } from '../i18n';
 
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.0';
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.3.0';
 function Row({ icon, title, subtitle, children, onClick, danger }) {
   const Tag = onClick ? 'button' : 'div';
   return (
@@ -44,6 +44,29 @@ export default function SettingsSheet({
   const showDev = devTaps >= 7 || import.meta.env.DEV;
   const [tiles, setTiles] = useState(null);
   useEffect(() => { getCacheStats().then(setTiles); }, []);
+
+  const [canNotify, setCanNotify] = useState(true);
+  useEffect(() => {
+    const check = () => { if (document.visibilityState === 'visible') checkPermissions().then(p => setCanNotify(p.notifications === 'granted')); };
+    check();
+    document.addEventListener('visibilitychange', check); // back from Android's settings
+    return () => document.removeEventListener('visibilitychange', check);
+  }, []);
+  const allowNotices = async () => {
+    const before = await checkPermissions();
+    const ok = (await requestPermissions(['notifications'])).notifications === 'granted';
+    setCanNotify(ok);
+    if (!ok && before.notifications === 'denied') openAppSettings(); // Android no longer asks
+    return ok;
+  };
+  const toggleNotify = async on => {
+    if (on) await allowNotices();
+    update({ notify: on });
+  };
+  const tryNotice = async () => {
+    if (!canNotify && !(await allowNotices())) return;
+    if (!(await testNotification())) onToast(t('notice.off'));
+  };
 
   const update = patch => onSettingsChange({ ...settings, ...patch });
 
@@ -128,6 +151,10 @@ export default function SettingsSheet({
               <Row icon="record_voice_over" title={t('settings.voice')} subtitle={t('settings.voiceExample')}>
                 <Toggle label={t('settings.voice')} on={settings.voiceAlerts} onChange={v => update({ voiceAlerts: v })} />
               </Row>
+              <Row icon="notifications" title={t('notice.title')} subtitle={t(!isNative() ? 'settings.androidOnly' : settings.notify !== false && !canNotify ? 'notice.blocked' : 'notice.hint')}>
+                <Toggle label={t('notice.title')} on={isNative() && settings.notify !== false && canNotify} onChange={toggleNotify} disabled={!isNative()} />
+              </Row>
+              {isNative() && settings.notify !== false && <Row icon="notifications_active" title={t('notice.try')} onClick={tryNotice} />}
               <Row icon="flash_on" title={t('settings.nightFlash')} subtitle={t('settings.nightFlashHint')}>
                 <Toggle label={t('settings.nightFlash')} on={settings.nightFlash} onChange={v => update({ nightFlash: v })} />
               </Row>

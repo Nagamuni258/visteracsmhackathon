@@ -7,6 +7,7 @@ import { shareText } from '../utils/nativeBridge';
 import { distanceMeters, formatDistance } from '../utils/geo';
 import { location } from '../services/location';
 import { pinStore, pinId } from '../services/pinStore';
+import Comments from '../components/Comments';
 import { useService, TYPE_ICON, SEVERITY_COLORS } from '../components/ui';
 import { t } from '../i18n';
 import { createTileLayer, TILE_PROVIDERS, DEFAULT_PROVIDER, downloadArea, countAreaTiles } from '../utils/tileCache';
@@ -434,7 +435,7 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
         <div className="flex items-end justify-between pointer-events-auto">
           <button type="button" onClick={() => { setListOpen(o => !o); setSelectedHazard(null); setClickedCoords(null); }}
             className="h-9 px-3 rounded-full bg-white shadow-md border border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-1.5">
-            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">{listOpen ? 'expand_more' : 'list'}</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">{listOpen ? 'keyboard_arrow_down' : 'list'}</span>
             {listOpen ? t('map.hideList') : t('map.nearby', { n: filteredPins.length })}
           </button>
           <button type="button" onClick={onReport}
@@ -456,7 +457,7 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
         )}
 
         {sel && !clickedCoords && (
-          <div className="pointer-events-auto bg-white rounded-2xl shadow-xl border border-slate-200 p-4 flex flex-col gap-3">
+          <div className="pointer-events-auto bg-white rounded-2xl shadow-xl border border-slate-200 p-4 flex flex-col gap-3 overflow-y-auto" style={{ maxHeight: `calc(100vh - ${insets.top + insets.bottom + 72}px)` }}>
             <div className="flex items-start gap-3">
               <div className="w-11 h-11 rounded-xl flex items-center justify-center text-white shrink-0"
                 style={{ background: SEVERITY_COLORS[sel.severity] || '#ef4444' }}>
@@ -533,6 +534,7 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
                 : <button type="button" onClick={() => setConfirmFlag(true)} className="h-9 text-slate-600 flex items-center gap-1"><span aria-hidden="true" className="material-symbols-outlined text-[18px]">flag</span> {t('flag.button')}</button>)}
             </div>
             {confirmFlag && <p role="alert" className="text-xs text-slate-700">{t('flag.confirm')}</p>}
+            <Comments key={pinKey(sel)} pin={sel} onToast={onToast} />
           </div>
         )}
 

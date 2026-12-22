@@ -10,10 +10,8 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Java port of the 4-class MLP trained by ml/train_classifier.py.
- * Reads the same public/models/hazardModel.json the web app uses.
- * extractFeatures() must stay identical to the Python and JS versions;
- * load() refuses a model whose selfTest fixture doesn't reproduce.
+ * Same as src/ml/hazardClassifier.js, reading the same public/models/hazardModel.json.
+ * parse() refuses a model whose self-test does not give the same result here.
  */
 public class HazardModel {
     public final String[] classes;
@@ -66,32 +64,30 @@ public class HazardModel {
         return model;
     }
 
+    /** The shape of the bump, whatever its strength, plus the strength itself. */
     public static double[] extractFeatures(double[] w) {
-        int n = w.length;
-        double mx = Double.NEGATIVE_INFINITY, mn = Double.POSITIVE_INFINITY;
-        double sumAbs = 0, sumSq = 0, sum = 0, maxAbs = 0, firstSq = 0;
-        int amax = 0, amin = 0, above = 0, zc = 0;
+        int n = w.length, base = 11, parts = 8;
+        double peak = 1e-9;
+        for (double v : w) peak = Math.max(peak, Math.abs(v));
+        double max = Double.NEGATIVE_INFINITY, min = Double.POSITIVE_INFINITY, sumAbs = 0, sumSq = 1e-9;
+        int amax = 0, amin = 0, above = 0, crossings = 0;
+        double[] f = new double[base + parts];
         for (int i = 0; i < n; i++) {
-            double v = w[i];
-            if (v > mx) { mx = v; amax = i; }
-            if (v < mn) { mn = v; amin = i; }
-            double a = Math.abs(v);
+            double v = w[i] / peak, a = Math.abs(v);
+            if (v > max) { max = v; amax = i; }
+            if (v < min) { min = v; amin = i; }
             sumAbs += a;
             sumSq += v * v;
-            sum += v;
-            if (a > maxAbs) maxAbs = a;
             if (a > 0.5) above++;
-            if (i < n / 2) firstSq += v * v;
-            if (i > 0 && (w[i - 1] >= 0) != (v >= 0)) zc++;
+            if (i > 0 && (w[i - 1] >= 0) != (v >= 0)) crossings++;
+            f[base + i * parts / n] += v * v;
         }
-        double mean = sum / n, var = 0;
-        for (double v : w) var += (v - mean) * (v - mean);
-        double rms = Math.sqrt(sumSq / n);
-        return new double[]{
-            mx, mn, mx - mn, sumAbs / n, rms, Math.sqrt(var / n),
-            zc / (double) (n - 1), amax / (double) (n - 1), amin / (double) (n - 1), (amax - amin) / (double) (n - 1),
-            firstSq / (sumSq + 1e-9), above / (double) n, maxAbs / (rms + 1e-6)
-        };
+        double last = n - 1;
+        double[] head = {max, min, max - min, sumAbs / n, crossings / last, amax / last, amin / last, (amax - amin) / last,
+            above / (double) n, 1 / Math.sqrt(sumSq / n), Math.log(peak)};
+        System.arraycopy(head, 0, f, 0, base);
+        for (int i = base; i < f.length; i++) f[i] /= sumSq;
+        return f;
     }
 
     /** Class probabilities for a window of windowSize samples (g units). */

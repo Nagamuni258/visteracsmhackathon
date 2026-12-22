@@ -1,5 +1,5 @@
-// Motion signal processing. MotionFilter and Consensus have twins in Java
-// (MotionFilter.java, Consensus.java) for the background service; keep them the same.
+// Motion signal processing. MotionFilter and BumpDetector have twins in Java
+// (MotionFilter.java, BumpDetector.java) for the background service; keep them the same.
 export const G = 9.80665;
 const STEP_MS = 10; // the classifier was trained on 100 samples per second
 
@@ -36,34 +36,60 @@ export class MotionFilter {
   }
 }
 
-// Classifies the bump at three moments after it starts and accepts a type only when two
-// agree. On the simulated test set this names 91% of potholes correctly instead of 51%.
-export class Consensus {
-  constructor(offsets = [10, 20, 30], need = 2) {
-    this.offsets = offsets;
-    this.need = need;
-    this.active = false;
+// The jolt (g) that counts as a bump, for each sensitivity setting
+export const SENSITIVITY = { low: 0.8, normal: 0.45, high: 0.28 };
+
+const angleDeg = (a, b) => {
+  const cos = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / ((Math.hypot(...a) * Math.hypot(...b)) || 1);
+  return (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
+};
+
+// Finds single jolts that stand out from how the road and engine shake anyway, waits until
+// the bump is over, then lets the classifier name it. The bump always starts at the same
+// place in the window, which is also how the classifier was trained.
+export class BumpDetector {
+  constructor(size = 80, before = 12) {
+    this.size = size;
+    this.before = before;
+    this.reset();
   }
 
-  begin() {
-    this.active = true;
-    this.count = 0;
-    this.votes = [];
+  reset() {
+    this.window = new Array(this.size).fill(0);
+    this.power = 0.0025; // running average of g squared: the normal shaking
+    this.seen = 0;
+    this.wait = 0;       // samples until the running bump is complete
+    this.rest = 0;       // samples until the next bump may start
   }
 
-  // Call once per sample. classify() returns { type, confidence, probabilities } or null.
-  // Result: undefined while waiting, then the agreed vote, or null when there is none.
-  step(classify, minConfidence) {
-    if (!this.active || !this.offsets.includes(++this.count)) return undefined;
-    this.votes.push(classify());
-    if (this.votes.length < this.offsets.length) return undefined;
-    this.active = false;
-    const good = this.votes.filter(v => v && v.type !== 'flat-road' && v.confidence >= minConfidence);
-    for (const v of good) {
-      const same = good.filter(o => o.type === v.type);
-      if (same.length >= this.need) return same.reduce((a, b) => (b.confidence > a.confidence ? b : a));
+  get noise() { return Math.sqrt(this.power); }
+
+  // The jolt needed right now: the chosen sensitivity, or more on a road that shakes a lot
+  level(threshold) { return Math.max(threshold, Math.min(1.5, 4 * this.noise)); }
+
+  // One 100 Hz sample; `up` is MotionFilter.up. Returns undefined, or
+  // { type, confidence, peak, handled, accepted, ... } when a bump ended.
+  push(g, up, threshold, classify, minConfidence = 0.6) {
+    this.window.shift();
+    this.window.push(g);
+    this.seen += 1;
+    if (this.wait) {
+      this.wait -= 1;
+      if (this.wait) return undefined;
+      const peak = Math.max(...this.window.map(Math.abs)), vote = classify(this.window);
+      const handled = angleDeg(up, this.upBefore) > 20; // somebody turned the phone: not the road
+      const accepted = !handled && !!vote && vote.type !== 'flat-road' && vote.confidence >= minConfidence;
+      this.rest = accepted ? 60 : 10; // the same bump must not count twice
+      return { ...vote, peak, handled, accepted };
     }
-    return null;
+    // One jolt must not raise the average much, a rough road within a second should
+    this.power += (Math.min(g * g, 9 * this.power) - this.power) / 200;
+    if (this.rest) { this.rest -= 1; return undefined; }
+    if (this.seen > this.size && Math.abs(g) >= this.level(threshold)) {
+      this.wait = this.size - this.before;
+      this.upBefore = [...up];
+    }
+    return undefined;
   }
 }
 

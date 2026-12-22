@@ -1,7 +1,7 @@
 // Dynamically resolve API URL so USB tethering / local network IP works seamlessly on Android
 import { dHashFromDataUrl } from './utils/photoHash';
 import { newReportKey, enqueue, judge, flushQueue } from './utils/offlineQueue';
-import { rememberReports, forgetReport, reportKey } from './utils/myReports';
+import { rememberReports, forgetReport, reportKey, watchHazard } from './utils/myReports';
 
 export const DEFAULT_LAN_IP = '172.16.2.161';
 let detectedFastBase = null;
@@ -80,6 +80,11 @@ export const getDeviceId = () => {
   } catch {
     return 'dev-anonymous';
   }
+};
+
+const send = async (method, path, body, headers = {}) => {
+  const res = await fetch(`${getApiBase()}${path}`, { method, headers: { ...jsonHeaders(), ...headers }, body: body && JSON.stringify(body) });
+  return await res.json();
 };
 
 // ---- Sending reports ----
@@ -234,6 +239,26 @@ export const api = {
     return await res.json();
   },
 
+  // ---- Comments ----
+  getComments: async (id) => {
+    const out = await send('GET', `/pins/${encodeURIComponent(id)}/comments`, undefined, { 'X-Device-Id': getDeviceId() });
+    if (!out.success) throw new Error(out.message);
+    return out.data;
+  },
+  addComment: async (id, text) => {
+    const out = await send('POST', `/pins/${encodeURIComponent(id)}/comments`, { text, deviceId: getDeviceId() });
+    if (out.success) watchHazard(id); // tell the writer when somebody answers
+    return out;
+  },
+  deleteComment: id => send('DELETE', `/comments/${id}`, { deviceId: getDeviceId() }),
+  flagComment: (id, block = false) => send('POST', `/comments/${id}/flag`, { deviceId: getDeviceId(), block }),
+  reviewComment: (id, action) => send('PATCH', `/comments/${id}`, { action }),
+
+  getPin: async (id) => {
+    const out = await send('GET', `/pins/${encodeURIComponent(id)}`);
+    return out.success ? out.data : null;
+  },
+
   getPhotoBlob: async (id) => {
     const res = await fetch(`${getApiBase()}/pins/${id}/photo`, { headers: jsonHeaders() });
     return res.ok ? res.blob() : null;
@@ -272,7 +297,7 @@ export const api = {
     const source = new EventSource(`${getApiBase()}/events`);
     source.onopen = onOpen;
     source.onerror = onError;
-    for (const type of ['hazard_detected', 'hazard_status_changed', 'hazard_approved', 'hazard_deleted']) {
+    for (const type of ['hazard_detected', 'hazard_status_changed', 'hazard_approved', 'hazard_deleted', 'hazard_comments_changed']) {
       source.addEventListener(type, e => {
         try { onEvent({ ...JSON.parse(e.data), type }); } catch { /* malformed event */ }
       });

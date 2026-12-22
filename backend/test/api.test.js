@@ -8,6 +8,7 @@ process.env.AUTH_SECRET = 'test-secret';
 process.env.GOOGLE_SHEETS_AUTO_UPLOAD_ENABLED = 'false';
 process.env.GOVERNMENT_API_AUTO_UPLOAD_ENABLED = 'false';
 process.env.RATE_LIMIT_PER_MIN = '100000';
+process.env.COMMENT_LIMIT = '1000';
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -44,6 +45,8 @@ async function signIn(phone) {
 
 // One sign-in shared by tests that just need some user (codes are limited to 10 per hour per network)
 let shared;
+let adminUser;
+const admin = () => (adminUser ??= signIn('+919000000099'));
 const sharedUser = () => (shared ??= signIn('+919000000071'));
 
 before(async () => {
@@ -273,7 +276,7 @@ test('delete keys are only returned to the creator, not when merging or listing'
 });
 
 test('a signed-in reporter can delete without the key', async () => {
-  const { auth } = await signIn('+919000000072');
+  const { auth } = await sharedUser();
   const { data } = await createRaw({}, auth);
   const r = await call('DELETE', `/api/pins/${data.id}`, { headers: auth, body: {} });
   assert.equal(r.body.deleted, true);
@@ -446,4 +449,101 @@ test('large lists are compressed, the live feed is not', async () => {
   const feed = await fetch(base + '/api/events', { headers: { 'Accept-Encoding': 'gzip' }, signal: ctl.signal });
   assert.equal(feed.headers.get('content-encoding'), null);
   ctl.abort();
+});
+
+// ---- Comments ----
+const phone = n => `dev-comment-phone-${n}`;
+const say = (pin, n, text, headers) => call('POST', `/api/pins/${pin.id}/comments`, { body: { text, deviceId: phone(n) }, headers });
+// Reported by a signed-in user, who has their own report allowance
+const makePin = async () => (await call('POST', '/api/pins', { body: { type: 'pothole', severity: 'Minor', ...spot() }, headers: (await admin()).auth })).body;
+const read = async (pin, n, headers = {}) => (await call('GET', `/api/pins/${pin.id}/comments`, { headers: { 'x-device-id': phone(n), ...headers } })).body.data;
+const pinNow = async pin => (await call('GET', '/api/pins')).body.data.find(p => p.id === pin.id);
+
+test('comments: anyone reads them, only the writer sees them as theirs, nobody sees who wrote them', async () => {
+  const pin = (await makePin()).data;
+  const sent = await say(pin, 1, '  Very <b>deep</b> after\nthe rain ');
+  assert.equal(sent.status, 201);
+  assert.equal(sent.body.data.text, 'Very b deep /b after the rain');
+  assert.equal((await say(pin, 1, 'Very <b>deep</b> after the rain')).status, 200); // resent, not doubled
+  assert.deepEqual((await read(pin, 1)).map(c => c.mine), [true]);
+  const [seen] = await read(pin, 2);
+  assert.deepEqual(Object.keys(seen).sort(), ['createdAt', 'id', 'mine', 'official', 'pinId', 'text']);
+  assert.equal(seen.mine, false);
+  assert.equal((await pinNow(pin)).commentCount, 1);
+  const one = (await call('GET', `/api/pins/${pin.id}`)).body.data;
+  assert.equal(one.commentCount, 1);
+  PRIVATE_FIELDS.forEach(f => assert.ok(!(f in one), f));
+  assert.equal((await call('GET', '/api/pins/nope')).status, 404);
+  assert.equal((await call('DELETE', `/api/comments/${seen.id}`, { body: { deviceId: phone(2) } })).status, 403);
+  assert.equal((await call('DELETE', `/api/comments/${seen.id}`, { body: { deviceId: phone(1) } })).status, 200);
+  assert.equal((await pinNow(pin)).commentCount, 0);
+});
+
+test('comments: rules for the text', () => {
+  const { cleanText } = require('../services/comments');
+  for (const bad of ['', '   ', 'x'.repeat(301), 'see http://spam.example', 'buy at shop.com', 'mail me@site.org', 'call 98765 43210', 'फ़ोन ९८७६५४३२१०']) assert.ok(cleanText(bad).error, bad);
+  for (const good of ['గుంత చాలా లోతుగా ఉంది', 'बहुत गहरा गड्ढा', 'Repaired on 22-12-2026', 'Big hole.in front of the school', '3 bikes fell here']) assert.ok(cleanText(good).text, good);
+  assert.equal(cleanText('ర\u200dహ').text, 'ర\u200dహ'); // joiners belong to the script
+});
+
+test('comments: two complaints hide one, an admin brings it back or removes it', async () => {
+  const pin = (await makePin()).data, { body: { data: c } } = await say(pin, 3, 'Rude words');
+  const flag = (n, extra) => call('POST', `/api/comments/${c.id}/flag`, { body: { deviceId: phone(n), ...extra } });
+  assert.equal((await flag(3)).status, 400); // own comment
+  assert.equal((await flag(4)).body.hidden, false);
+  assert.equal((await flag(4)).body.hidden, false); // the same person counts once
+  assert.equal((await flag(5)).body.hidden, true);
+  assert.equal((await read(pin, 6)).length, 0);
+  const now = await pinNow(pin);
+  assert.deepEqual([now.commentCount, now.commentFlags], [0, 1]);
+  const { auth } = await admin();
+  assert.deepEqual((await read(pin, 6, auth)).map(x => [x.flags, x.hidden]), [[2, true]]);
+  assert.equal((await call('PATCH', `/api/comments/${c.id}`, { body: { action: 'keep' } })).status, 401);
+  await call('PATCH', `/api/comments/${c.id}`, { body: { action: 'keep' }, headers: ADMIN });
+  assert.equal((await flag(4)).body.hidden, false);
+  assert.equal((await flag(5)).body.hidden, false); // already checked
+  assert.equal((await read(pin, 6)).length, 1);
+  await call('PATCH', `/api/comments/${c.id}`, { body: { action: 'remove' }, headers: ADMIN });
+  assert.equal((await read(pin, 6)).length, 0);
+});
+
+test('comments: blocking hides everything that person writes, only for the one who asked', async () => {
+  const a = (await makePin()).data, b = (await makePin()).data;
+  const { body: { data: c } } = await say(a, 7, 'First');
+  await say(b, 7, 'Second');
+  await call('POST', `/api/comments/${c.id}/flag`, { body: { deviceId: phone(8), block: true } });
+  assert.equal((await read(b, 8)).length, 0);
+  assert.equal((await read(b, 9)).length, 1);
+});
+
+test('comments go with the deleted report and with the deleted account', async () => {
+  const { auth } = await sharedUser();
+  const made = await makePin(), pin = made.data, other = (await makePin()).data;
+  await say(pin, 1, 'Soon gone');
+  await say(other, 1, 'From an account', auth);
+  assert.equal((await read(other, 1)).length, 1);
+  await call('DELETE', `/api/pins/${pin.id}`, { body: { deleteKey: made.deleteKey } });
+  assert.equal((await read(pin, 1)).length, 0);
+  assert.equal((await call('DELETE', '/api/auth/me', { headers: auth })).body.deleted.comments, 1);
+  assert.equal((await read(other, 1)).length, 0);
+  assert.equal((await pinNow(other)).commentCount, 0);
+});
+
+test('updates: comments by others, confirmation and repair, each told once', async () => {
+  const pin = (await makePin()).data;
+  const ask = since => call('POST', '/api/updates', { body: { ids: [pin.id, 'nope', { $gt: '' }], since, deviceId: phone(10) } }).then(r => r.body);
+  const first = await ask(undefined);
+  assert.deepEqual(first.data, []);
+  await new Promise(r => setTimeout(r, 5));
+  await say(pin, 10, 'My own words');
+  assert.deepEqual((await ask(first.now)).data, []);
+  await say(pin, 11, 'Still there');
+  await call('PATCH', `/api/pins/${pin.id}/approve`, { headers: ADMIN });
+  const second = await ask(first.now);
+  assert.deepEqual(second.data.map(u => u.kind).sort(), ['comment', 'verified']);
+  assert.equal(second.data.find(u => u.kind === 'comment').text, 'Still there');
+  await new Promise(r => setTimeout(r, 5));
+  assert.deepEqual((await ask(second.now)).data, []);
+  await call('PATCH', `/api/pins/${pin.id}/civic`, { headers: ADMIN, body: { civicStatus: 'resolved' } });
+  assert.deepEqual((await ask(second.now)).data.map(u => u.kind), ['repaired']);
 });

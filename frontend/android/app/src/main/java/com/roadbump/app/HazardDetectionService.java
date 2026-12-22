@@ -4,7 +4,6 @@ import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -56,7 +55,6 @@ public class HazardDetectionService extends Service implements SensorEventListen
     private static final int NOTIF_ID = 4201;
 
     private static final double MIN_CONFIDENCE = 0.6;
-    private static final long COOLDOWN_MS = 1500;
     private static final double MOVING_KMH = 5;
     private static final long STILL_AFTER_MS = 3 * 60_000;
     private static final long RETRY_EVERY_MS = 2 * 60_000;
@@ -76,12 +74,8 @@ public class HazardDetectionService extends Service implements SensorEventListen
     private HazardModel model;
 
     private final MotionFilter filter = new MotionFilter();
-    private final Consensus consensus = new Consensus();
+    private final BumpDetector detector = new BumpDetector();
     private final NearbyHazards hazards = new NearbyHazards();
-    private final double[] window = new double[50];
-    private int filled = 0;
-    private double peak = 0;
-    private long lastTrigger = 0;
     private int detections = 0;
 
     private Boolean driving; // null until the first position
@@ -247,9 +241,10 @@ public class HazardDetectionService extends Service implements SensorEventListen
     private void warn(NearbyHazards.Warning w) {
         int level = Math.max(1, Math.min(4, w.hazard.level));
         vibrate(level);
-        if (quietHours()) return;
         String phrase = prefs.getString("phrase_" + w.hazard.type, prefs.getString("phrase_hazard", "Hazard ahead, {m} meters"));
         String text = phrase.replace("{m}", String.valueOf(Math.max(10, Math.round(w.distance / 10f) * 10)));
+        Notices.hazardAhead(this, w.hazard.id, text);
+        if (quietHours()) return;
         if (!prefs.getBoolean("voice", true)) { tone(); return; }
         Speaker.get(this).speak(text, prefs.getString("speechLang", "en-IN"), spoken -> { if (!spoken) tone(); });
     }
@@ -286,33 +281,18 @@ public class HazardDetectionService extends Service implements SensorEventListen
     }
 
     private void addSample(double g) {
-        System.arraycopy(window, 1, window, 0, window.length - 1);
-        window[window.length - 1] = g;
-        if (filled < window.length * 5) { filled++; return; } // let the filter settle
-
-        if (consensus.active) {
-            peak = Math.max(peak, Math.abs(g));
-            if (consensus.step(this::classify, MIN_CONFIDENCE) && consensus.result != null) report(consensus.result);
-            return;
-        }
-        double sum = 0;
-        for (double v : window) sum += v * v;
-        long now = System.currentTimeMillis();
-        if (Math.sqrt(sum / window.length) < prefs.getFloat("thresholdG", 0.35f) || now - lastTrigger < COOLDOWN_MS) return;
-        lastTrigger = now;
-        peak = 0;
-        for (double v : window) peak = Math.max(peak, Math.abs(v));
-        consensus.begin();
+        BumpDetector.Bump bump = detector.push(g, filter.up, prefs.getFloat("thresholdG", 0.45f), this::classify, MIN_CONFIDENCE);
+        if (bump != null && bump.accepted) report(bump.vote, bump.peak);
     }
 
-    private Consensus.Vote classify() {
+    private BumpDetector.Vote classify(double[] window) {
         if (model == null) return null;
         double[] p = model.predict(window);
         int best = model.argmax(p);
-        return new Consensus.Vote(model.classes[best], p[best]);
+        return new BumpDetector.Vote(model.classes[best], p[best]);
     }
 
-    private void report(Consensus.Vote vote) {
+    private void report(BumpDetector.Vote vote, double peak) {
         // While the app is on the screen it reports by itself
         if (MainActivity.visible || lastLocation == null || speedKmh() < prefs.getFloat("speedGateKmh", 10)) return;
         int level = peak >= 2.4 ? 4 : peak >= 1.6 ? 3 : peak >= 0.9 ? 2 : 1;
@@ -354,15 +334,13 @@ public class HazardDetectionService extends Service implements SensorEventListen
     }
 
     private Notification buildNotification(String text) {
-        Intent open = new Intent(this, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
         return new NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notice)
             .setContentTitle(prefs.getString("textTitle", "RoadBump detection on"))
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(pi)
+            .setContentIntent(Notices.open(this, null))
             .build();
     }
 

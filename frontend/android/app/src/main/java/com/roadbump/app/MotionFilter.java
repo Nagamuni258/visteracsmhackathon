@@ -7,7 +7,7 @@ final class MotionFilter {
 
     interface Sink { void sample(double g); }
 
-    private double[] up;
+    double[] up; // slow average of gravity: which way is up
     private double baseline, lastValue, lastTime = Double.NaN, next;
 
     void push(double x, double y, double z, double timeMs, Sink out) {

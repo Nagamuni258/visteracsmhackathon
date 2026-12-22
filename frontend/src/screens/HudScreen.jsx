@@ -6,6 +6,7 @@ import { alerts, RADAR_RANGE_M } from '../services/alerts';
 import { tripRecorder } from '../services/tripRecorder';
 import { alertRange, distanceMeters, formatDistance } from '../utils/geo';
 import { requestPermissions, openAppSettings } from '../utils/nativeBridge';
+import { SENSITIVITY } from '../utils/motion';
 import { t } from '../i18n';
 import { Icon, useService, TYPES, TYPE_ICON, SEVERITY_COLORS } from '../components/ui';
 
@@ -171,10 +172,10 @@ function BumpMeter() {
       setS({ ...state });
     });
   }, []);
-  const g = s.currentRms;
-  const angle = Math.PI * (1 - Math.min(1, g / 1.5));
+  const g = s.jolt;
+  const angle = Math.PI * (1 - Math.min(1, g / 2));
   const x = 120 + 96 * Math.cos(angle), y = 120 - 96 * Math.sin(angle);
-  const [label, color] = !s.hardwareAvailable ? [t('bump.waiting'), 'text-slate-600'] : g >= 0.6 ? [t('bump.hard'), 'text-red-600'] : g >= 0.2 ? [t('bump.rough'), 'text-amber-700'] : [t('bump.smooth'), 'text-emerald-700'];
+  const [label, color] = !s.hardwareAvailable ? [t('bump.waiting'), 'text-slate-600'] : g >= SENSITIVITY.low ? [t('bump.hard'), 'text-red-600'] : g >= SENSITIVITY.high ? [t('bump.rough'), 'text-amber-700'] : [t('bump.smooth'), 'text-emerald-700'];
   return (
     <section className="clay-surface rounded-[28px] p-5 flex flex-col gap-3">
       <div>
@@ -184,12 +185,12 @@ function BumpMeter() {
       <div className="clay-surface-sunken rounded-2xl p-4 flex flex-col items-center">
         <svg className="w-56 h-32" fill="none" viewBox="0 0 240 135" aria-hidden="true">
           <path d="M 24 120 A 96 96 0 0 1 216 120" stroke="#CBD8E6" strokeLinecap="round" strokeWidth="16" />
-          {g > 0.01 && <path d={`M 24 120 A 96 96 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}`} stroke={g >= 0.6 ? '#EF4444' : g >= 0.2 ? '#F59E0B' : '#10B981'} strokeLinecap="round" strokeWidth="16" />}
+          {g > 0.01 && <path d={`M 24 120 A 96 96 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}`} stroke={g >= SENSITIVITY.low ? '#EF4444' : g >= SENSITIVITY.high ? '#F59E0B' : '#10B981'} strokeLinecap="round" strokeWidth="16" />}
           <circle cx={x.toFixed(1)} cy={y.toFixed(1)} r="8" fill="#fff" stroke="#F97316" strokeWidth="3" />
         </svg>
         <p className="-mt-14 text-4xl font-extrabold text-clay-dark font-mono">{g.toFixed(2)}<span className="text-lg text-slate-600"> g</span></p>
         <p className={`text-sm font-bold mt-1 ${color}`}>{label}</p>
-        <p className="text-[11px] font-mono text-slate-600">{t('bump.peak', { g: s.peakRms.toFixed(2) })}</p>
+        <p className="text-[11px] font-mono text-slate-600">{t('bump.peak', { g: s.peak.toFixed(2) })}</p>
       </div>
     </section>
   );

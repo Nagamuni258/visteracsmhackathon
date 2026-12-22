@@ -3,6 +3,7 @@ import { api } from '../api';
 import { requestPermissions, openAppSettings } from '../utils/nativeBridge';
 import { location } from '../services/location';
 import { pinStore } from '../services/pinStore';
+import { torch } from '../services/torch';
 import { useService, TYPES, TYPE_ICON } from '../components/ui';
 import { t } from '../i18n';
 
@@ -51,6 +52,7 @@ export default function ReportScreen({ onToast, onViewOnMap }) {
   const stopCamera = () => {
     if (streamRef.current) streamRef.current.getTracks().forEach(track => track.stop());
     streamRef.current = null;
+    torch.useCamera(null);
     setCameraOn(false);
   };
 
@@ -67,6 +69,7 @@ export default function ReportScreen({ onToast, onViewOnMap }) {
       });
       streamRef.current = stream;
       setCameraOn(true);
+      torch.useCamera(stream.getVideoTracks()[0]);
     } catch (e) {
       setCameraError(e.name === 'NotAllowedError' ? 'report.camDenied' : 'report.camNone');
     }

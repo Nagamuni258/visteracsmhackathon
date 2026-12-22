@@ -46,7 +46,7 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 28 | Production backend hosting with HTTPS + MongoDB Atlas | ✅ live on Render + Atlas; 🧑 the free plan sleeps when idle (first request up to a minute) |
 | 29 | Real SMS provider (Twilio / MSG91) for OTP | 🧑 |
 | 30 | Real municipal API credentials (replace fake upload API) | 🧑 |
-| 31 | Train the classifier on real recorded drives | 🔧 Sensor check → 'Help improve detection' captures real bumps, user labels them, exports CSV for `ml/train_classifier.py --real`; 🧑 needs labelled drives |
+| 31 | Train the classifier on real recorded drives | 🔧 Sensor check → 'Help improve detection' captures real bumps, user labels them, exports CSV for `node ml/train_classifier.mjs --real`; 🧑 needs labelled drives |
 | 32 | Upload key + signed AAB from CI | ✅ `app-release-signed` artifact on every push; 🧑 back up the key, enrol in Play App Signing |
 | 33 | Users can delete their own reports (guests too, background reports included) | ✅ |
 | 34 | Reports made offline are kept until accepted, never counted twice | ✅ app and background service; 🧑 confirm on a real drive |
@@ -54,10 +54,13 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 36 | Warnings on every screen, and with the screen off (no Firebase needed) | ✅ one alert service in the app, one in the background service; 🧑 confirm on a real drive |
 | 37 | Spoken warnings in the installed app | ✅ Android speech engine (WebView has none), tone when the phone has no voice for the language |
 | 38 | Warnings without internet | ✅ last hazard list is kept; never says "clear" without a list |
-| 39 | 2-of-3 window consensus, any phone orientation, any sensor rate | ✅ JS and Java checked against the same recording |
+| 39 | Finds single jolts, adapts to the road, any phone orientation and sensor rate | ✅ JS and Java checked against the same recordings; `node ml/train_classifier.mjs --report` measures it on simulated drives; 🧑 confirm on a real drive |
 | 40 | Report offensive photos/notes (Play rule for user content) | ✅ two complaints hide it, admin decides |
 | 41 | Votes only within 500 m; faded hazards return when seen again | ✅ |
 | 42 | Complaint text + PDF to share with a road department | ✅ |
+| 43 | Comments on hazards, with report, block, hide after two complaints and admin review | ✅ |
+| 44 | Notifications: hazard ahead (app hidden), and confirmed / answered / repaired reports (app closed, checked about every 30 min, no Firebase) | ✅; 🧑 confirm on a phone |
+| 45 | Flashlight button switches the phone's light | ✅; 🧑 confirm on a phone |
 
 ## Build commands
 

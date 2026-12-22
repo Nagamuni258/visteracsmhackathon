@@ -13,6 +13,10 @@ const files = dir => readdirSync(dir).flatMap(f => {
 export function unknownIcons() {
   const official = readFileSync(join(root, 'node_modules/material-symbols/index.d.ts'), 'utf8');
   const names = files(join(root, 'src')).flatMap(f => [...readFileSync(f, 'utf8').matchAll(/<Icon name="([a-z0-9_]+)"|\bicon="([a-z0-9_]+)"|material-symbols-outlined[^>]*>\s*([a-z0-9_]+)\s*</g)].map(m => m[1] || m[2] || m[3]));
+  // name={open ? 'one' : 'two'} and >{open ? 'one' : 'two'}<
+  for (const f of files(join(root, 'src'))) for (const m of readFileSync(f, 'utf8').matchAll(/(?:<Icon name=|material-symbols-outlined[^>]*>)\{([^{}]*)\}/g)) {
+    names.push(...[...m[1].matchAll(/[?:|]\s*'([a-z0-9_]+)'/g)].map(x => x[1]));
+  }
   return [...new Set(names)].filter(n => !official.includes(`"${n}"`));
 }
 

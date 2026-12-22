@@ -1,7 +1,6 @@
 package com.roadbump.app;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -23,44 +22,39 @@ public class ReplayTest {
     public void sameSamplesAndSameDecisionAsTheWebApp() throws Exception {
         HazardModel model = HazardModel.parse(text("public/models/hazardModel.json"));
         JSONArray cases = new JSONArray(text("test/fixtures/motion.json"));
-        assertEquals(2, cases.length());
+        assertEquals(4, cases.length());
         for (int c = 0; c < cases.length(); c++) {
             JSONObject expected = cases.getJSONObject(c);
             JSONArray in = expected.getJSONArray("input"), out = expected.getJSONArray("output");
             List<Double> got = new ArrayList<>();
+            List<BumpDetector.Bump> bumps = new ArrayList<>();
             MotionFilter filter = new MotionFilter();
+            BumpDetector detector = new BumpDetector();
             for (int i = 0; i < in.length(); i++) {
                 JSONArray r = in.getJSONArray(i);
-                filter.push(r.getDouble(0), r.getDouble(1), r.getDouble(2), r.getDouble(3), got::add);
+                filter.push(r.getDouble(0), r.getDouble(1), r.getDouble(2), r.getDouble(3), g -> {
+                    got.add(g);
+                    BumpDetector.Bump b = detector.push(g, filter.up, 0.45, w -> {
+                        double[] p = model.predict(w);
+                        return new BumpDetector.Vote(model.classes[model.argmax(p)], p[model.argmax(p)]);
+                    }, 0.6);
+                    if (b != null) bumps.add(b);
+                });
             }
             assertEquals(out.length(), got.size());
             for (int i = 0; i < got.size(); i++) assertEquals("sample " + i, out.getDouble(i), got.get(i), 1e-6);
 
-            Consensus.Vote vote = detect(model, got);
-            assertNotNull(vote);
-            assertEquals(expected.getString("type"), vote.type);
-            assertEquals(expected.getDouble("confidence"), vote.confidence, 1e-4);
-        }
-    }
-
-    private static Consensus.Vote detect(HazardModel model, List<Double> samples) {
-        double[] w = new double[50];
-        Consensus consensus = new Consensus();
-        for (double g : samples) {
-            System.arraycopy(w, 1, w, 0, 49);
-            w[49] = g;
-            if (consensus.active) {
-                boolean done = consensus.step(() -> {
-                    double[] p = model.predict(w);
-                    return new Consensus.Vote(model.classes[model.argmax(p)], p[model.argmax(p)]);
-                }, 0.6);
-                if (done) return consensus.result;
-            } else {
-                double sum = 0;
-                for (double v : w) sum += v * v;
-                if (Math.sqrt(sum / 50) >= 0.35) consensus.begin();
+            JSONArray want = expected.getJSONArray("bumps");
+            assertEquals(want.length(), bumps.size());
+            for (int i = 0; i < bumps.size(); i++) {
+                JSONObject w = want.getJSONObject(i);
+                BumpDetector.Bump b = bumps.get(i);
+                assertEquals(w.getString("type"), b.vote.type);
+                assertEquals(w.getDouble("confidence"), b.vote.confidence, 1e-4);
+                assertEquals(w.getDouble("peak"), b.peak, 1e-5);
+                assertEquals(w.getBoolean("accepted"), b.accepted);
+                assertEquals(w.getBoolean("handled"), b.handled);
             }
         }
-        return null;
     }
 }

@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { MotionFilter, Consensus, ShakeDetector, severityFromPeak, G } from '../src/utils/motion.js';
+import { MotionFilter, BumpDetector, ShakeDetector, SENSITIVITY, severityFromPeak, G } from '../src/utils/motion.js';
+import { simulateDrive, makeRandom } from '../../ml/simulate.mjs';
+import { detect, measure } from '../../ml/train_classifier.mjs';
 import { setHazardModel, classifyWindow } from '../src/ml/hazardClassifier.js';
 
 const model = JSON.parse(readFileSync(new URL('../public/models/hazardModel.json', import.meta.url), 'utf8'));
@@ -15,37 +17,53 @@ const readings = (hz, up, shape = bump) => Array.from({ length: Math.round(3 * h
   return [...up.map(u => u * g), t * 1000];
 });
 const run = rs => { const f = new MotionFilter(); return rs.flatMap(r => f.push(...r)); };
-const detect = samples => {
-  const c = new Consensus(), w = new Array(50).fill(0);
-  for (const g of samples) {
-    w.shift(); w.push(g);
-    if (c.active) { const v = c.step(() => classifyWindow(w), 0.6); if (v !== undefined) return v; }
-    else if (Math.sqrt(w.reduce((s, v) => s + v * v, 0) / 50) >= 0.35) c.begin();
-  }
-  return undefined;
-};
+const detectAt = (rs, level) => detect(rs, SENSITIVITY[level], classifyWindow);
 const tilted = [0, Math.sin(1), Math.cos(1)];
 
 test('100 samples per second come out whatever rate the phone delivers', () => {
   for (const hz of [50, 60, 100, 200]) assert.ok(Math.abs(run(readings(hz, [0, 0, 1])).length - 298) <= 3, `${hz} Hz`);
 });
 
-test('a pothole is recognised flat on the seat and upright in a holder, at 60 and 100 Hz', () => {
-  for (const hz of [60, 100]) for (const up of [[0, 0, 1], [0, 1, 0], tilted]) assert.equal(detect(run(readings(hz, up)))?.type, 'pothole', `${hz} Hz ${up}`);
-});
-
 test('a still phone and a smooth road produce nothing', () => {
-  assert.equal(detect(run(readings(100, tilted, () => 0))), undefined);
-  assert.equal(detect(run(readings(100, tilted, t => 0.05 * Math.sin(t * 40)))), undefined);
+  assert.deepEqual(detectAt(readings(100, tilted, () => 0), 'high'), []);
+  assert.deepEqual(detectAt(readings(100, tilted, t => 0.05 * Math.sin(t * 40)), 'high'), []);
 });
 
-test('two of three must agree and be sure', () => {
-  const decide = votes => { const c = new Consensus(); c.begin(); let i = 0, r; for (let n = 0; n < 30; n++) { r = c.step(() => votes[i++], 0.6); } return r; };
-  const v = (type, confidence = 0.9) => ({ type, confidence });
-  assert.equal(decide([v('pothole', 0.7), v('metal-plate'), v('pothole', 0.8)]).confidence, 0.8);
-  assert.equal(decide([v('pothole'), v('metal-plate'), v('speed-breaker')]), null);
-  assert.equal(decide([v('pothole'), v('pothole', 0.4), v('flat-road')]), null);
-  assert.equal(decide([null, null, null]), null);
+test('each sensitivity needs a weaker jolt than the one before, and a rough road needs a stronger one', () => {
+  const starts = (g, threshold, shake = 0) => {
+    const d = new BumpDetector();
+    for (let i = 0; i < 1000; i++) d.push(i % 2 ? shake : -shake, [0, 0, 1], 99, () => null);
+    d.push(g, [0, 0, 1], threshold, () => null);
+    return d.wait > 0;
+  };
+  assert.deepEqual([0.3, 0.5, 0.9].map(g => ['low', 'normal', 'high'].filter(s => starts(g, SENSITIVITY[s]))), [['high'], ['normal', 'high'], ['low', 'normal', 'high']]);
+  assert.equal(starts(0.5, SENSITIVITY.high, 0.2), false);
+  assert.equal(starts(0.9, SENSITIVITY.high, 0.2), true);
+});
+
+test('turning the phone in the hand is not a bump', () => {
+  const turn = Array.from({ length: 300 }, (_, i) => {
+    const a = Math.max(0, Math.min(1, (i - 150) / 30)) * 1.4, shake = i > 150 && i < 185 ? 1 + 0.8 * Math.sin(i) : 1;
+    return [0, G * shake * Math.sin(a), G * shake * Math.cos(a), i * 10];
+  });
+  const found = detect(turn, SENSITIVITY.high, () => ({ type: 'pothole', confidence: 1 }));
+  assert.ok(found.length && found[0].handled && !found[0].accepted);
+});
+
+test('simulated drives: hazards are found and named, ordinary roads stay quiet', () => {
+  const m = measure(5, 120);
+  assert.ok(m.normal.pothole.found > 0.8 && m.normal.pothole.named > 0.9, JSON.stringify(m.normal));
+  assert.ok(m.normal['speed-breaker'].found > 0.5 && m.normal['speed-breaker'].named > 0.85, JSON.stringify(m.normal));
+  for (const type of ['pothole', 'speed-breaker', 'metal-plate']) assert.ok(m.low[type].found < m.normal[type].found && m.normal[type].found < m.high[type].found + 0.02, type);
+  assert.ok(m.normal.falsePerHour.normal <= 3 && m.normal.falsePerHour.broken <= 25, JSON.stringify(m.normal.falsePerHour));
+});
+
+test('the test buttons work at every sensitivity', () => {
+  for (const [type, window] of Object.entries(model.examples)) for (const level of Object.values(SENSITIVITY)) {
+    const d = new BumpDetector();
+    const hits = [...new Array(120).fill(0), ...window, ...new Array(80).fill(0)].map(g => d.push(g, [0, 0, 1], level, classifyWindow)).filter(Boolean);
+    assert.deepEqual(hits.map(h => [h.type, h.accepted]), [[type, true]]);
+  }
 });
 
 test('severity uses the whole scale', () => {
@@ -61,12 +79,15 @@ test('only a deliberate shake counts, not a bump or picking the phone up', () =>
 });
 
 // The background service (Java) reads the same file in ReplayTest.java
-test('shared recording gives the agreed result', () => {
-  const cases = [[60, tilted], [100, [0, 0, 1]]].map(([hz, up]) => {
-    const input = readings(hz, up).map(r => r.map(v => +v.toFixed(6)));
-    const output = run(input), v = detect(output);
-    return { input, output: output.map(x => +x.toFixed(9)), type: v.type, confidence: +v.confidence.toFixed(6) };
+test('shared recordings give the agreed result', () => {
+  const r = makeRandom(8), round = rs => rs.map(row => row.map(v => +v.toFixed(6)));
+  const drives = [['pothole', 60, 'car', 0.07], ['speed-breaker', 100, 'bike', 0.08], ['metal-plate', 100, 'bike', 0.03], [null, 100, 'bike']];
+  const cases = drives.map(([type, hz, vehicle, size]) => {
+    const input = round(simulateDrive(r, { type, hz, vehicle, size, road: type ? 'normal' : 'broken', seconds: 4 }).readings);
+    const bumps = detectAt(input, 'normal').map(b => ({ type: b.type, confidence: +b.confidence.toFixed(6), peak: +b.peak.toFixed(6), accepted: b.accepted, handled: b.handled }));
+    return { input, output: run(input).map(x => +x.toFixed(9)), bumps };
   });
   if (process.env.UPDATE_FIXTURES) writeFileSync(FIXTURE, JSON.stringify(cases));
   assert.deepEqual(cases, JSON.parse(readFileSync(FIXTURE, 'utf8')));
+  assert.ok(cases.slice(0, 3).every((c, i) => c.bumps.some(b => b.accepted && b.type === drives[i][0])));
 });

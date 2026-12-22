@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AmbientLightPlugin.class);
         registerPlugin(HazardServicePlugin.class);
         registerPlugin(PermissionsPlugin.class);
+        registerPlugin(TorchPlugin.class);
         super.onCreate(savedInstanceState);
     }
 

@@ -8,6 +8,7 @@ const { MongoClient, ObjectId } = require('mongodb');
 const cron = require('node-cron');
 const { uploadPDFToGovernment } = require('./services/governmentUploadService');
 const { uploadReportToGoogleSheets, removeLocalSheetsRecord, loadLocalSheetsRecords, getGoogleAppsScriptTemplate } = require('./services/googleSheetsService');
+const { comments, cleanText, authorOf } = require('./services/comments');
 require('dotenv').config();
 const otpAuth = require('./services/otpAuthService');
 const helmet = require('helmet');
@@ -101,8 +102,10 @@ app.delete('/api/auth/me', async (req, res) => {
         if (Array.isArray(p.voters) && p.voters.includes(sub)) { p.voters = p.voters.filter(v => v !== sub); votesRemoved++; }
       });
     }
-    console.log(`🗑️ Account deleted (${sub}): ${trips} trips, ${pinsAnonymised} reports anonymised, ${votesRemoved} votes detached`);
-    res.json({ success: true, deleted: { trips, pinsAnonymised, votesRemoved } });
+    const written = await comments.removeAuthor(`u:${sub}`);
+    for (const id of written.pins) await updateCommentTotals(id);
+    console.log(`🗑️ Account deleted (${sub}): ${trips} trips, ${pinsAnonymised} reports anonymised, ${votesRemoved} votes detached, ${written.deleted} comments`);
+    res.json({ success: true, deleted: { trips, pinsAnonymised, votesRemoved, comments: written.deleted } });
   } catch (error) {
     sendError(res, error);
   }
@@ -372,6 +375,7 @@ async function connectToMongo() {
     hazardsCollection = db.collection('hazards');
     tripsCollection = db.collection('trips');
     errorsCollection = db.collection('client_errors');
+    await comments.useDatabase(db);
     await errorsCollection.createIndex({ fingerprint: 1 });
     await errorsCollection.createIndex({ lastSeen: -1 });
     await tripsCollection.createIndex({ deviceId: 1, startedAt: -1 });
@@ -718,6 +722,16 @@ app.get('/api/pins', async (req, res) => {
   }
 });
 
+app.get('/api/pins/:id', async (req, res) => {
+  try {
+    const doc = await findHazardDoc(req.params.id, NO_PHOTO);
+    if (!doc) return res.status(404).json({ success: false, code: 'not_found', message: 'This hazard no longer exists' });
+    res.json({ success: true, data: publicPin(hazardsCollection ? await publicDoc(doc._id) : doc) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 // Photo for one pin (decoded from the stored data URL)
 app.get('/api/pins/:id/photo', async (req, res) => {
   try {
@@ -781,6 +795,7 @@ app.delete('/api/pins/:id', limiter(10, 60, 'Too many deletions in a short time.
       else kept = Object.assign(pin, wipe);
     }
     removeLocalSheetsRecord(pinId);
+    if (deleted) await comments.removeForPin(pinId);
 
     if (deleted) broadcastEvent('hazard_deleted', { id: pinId });
     else if (kept) broadcastEvent('hazard_status_changed', { pin: kept });
@@ -1019,7 +1034,8 @@ app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
             civicStatus: 'dispatched',
             updatedAt: new Date().toISOString(),
             approvedBy: req.user ? req.user.sub : 'admin-key',
-            approvedAt: new Date().toISOString()
+            approvedAt: new Date().toISOString(),
+            verifiedAt: doc.verifiedAt || new Date().toISOString()
           }
         }
       );
@@ -1031,6 +1047,7 @@ app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
       pins[index].civicStatus = 'dispatched';
       pins[index].approvedBy = req.user ? req.user.sub : 'admin-key';
       pins[index].approvedAt = new Date().toISOString();
+      pins[index].verifiedAt = pins[index].verifiedAt || new Date().toISOString();
       pins[index].updatedAt = new Date().toISOString();
       updatedPin = pins[index];
     }
@@ -1108,6 +1125,7 @@ app.post('/api/pins/:id/feedback', voteLimit, otpAuth.requireUserIfEnabled, asyn
       const rejections = (pin.rejections || 0) + (vote === 'reject' ? 1 : 0);
       const update = { confirmations, rejections, status: statusAfterVote(pin, confirmations, rejections), updatedAt: now };
       if (vote === 'confirm') update.lastConfirmedAt = now;
+      if (update.status === 'verified' && pin.status !== 'verified') update.verifiedAt = now;
 
       let updated;
       if (hazardsCollection) {
@@ -1179,6 +1197,136 @@ app.patch('/api/pins/:id/content', otpAuth.requireAdmin, async (req, res) => {
     }
     broadcastEvent('hazard_status_changed', { pin: updated });
     res.json({ success: true, data: publicPin(updated) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// ==========================================
+// 4B. COMMENTS
+// ==========================================
+const commentLimit = limiter(10, Number(process.env.COMMENT_LIMIT) || 10, 'You are commenting very quickly. Wait a few minutes and try again.', true);
+const isAdminRequest = req => !!req.user && req.user.role === 'admin';
+
+// Keeps the numbers stored with the hazard right and tells everybody looking at it
+async function updateCommentTotals(pinId, event = {}) {
+  const doc = await findHazardDoc(pinId, NO_PHOTO);
+  if (!doc) return null;
+  const totals = await comments.totals(pinId);
+  let pin;
+  if (hazardsCollection) {
+    await hazardsCollection.updateOne({ _id: doc._id }, { $set: totals });
+    pin = await publicDoc(doc._id);
+  } else {
+    pin = Object.assign(doc, totals);
+  }
+  broadcastEvent('hazard_comments_changed', { pin, ...event });
+  return totals;
+}
+
+app.get('/api/pins/:id/comments', async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, data: await comments.list(String(req.params.id), authorOf(req), isAdminRequest(req)) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+app.post('/api/pins/:id/comments', commentLimit, otpAuth.requireUserIfEnabled, async (req, res) => {
+  try {
+    const author = authorOf(req);
+    if (!author) return res.status(400).json({ success: false, message: 'deviceId is required' });
+    const clean = cleanText(req.body && req.body.text);
+    if (clean.error) return res.status(400).json({ success: false, code: clean.error, message: clean.message });
+    const pin = await findHazardDoc(req.params.id, NO_PHOTO);
+    if (!pin) return res.status(404).json({ success: false, code: 'not_found', message: 'This hazard no longer exists' });
+    const pinId = String(pin._id || pin.id), admin = isAdminRequest(req);
+    const out = await comments.add(pinId, author, clean.text, admin);
+    if (out.full) return res.status(409).json({ success: false, code: 'full', message: 'This hazard has too many comments' });
+    if (!out.repeated) await updateCommentTotals(pinId, { added: true, source: maskDevice(req.body.deviceId) });
+    res.status(out.repeated ? 200 : 201).json({ success: true, data: comments.publicView(out.comment, author, admin) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// The writer, or an admin, deletes a comment
+app.delete('/api/comments/:id', limiter(10, 60, 'Too many deletions in a short time. Try again later.', true), async (req, res) => {
+  try {
+    const comment = await comments.get(req.params.id);
+    if (!comment) return res.status(404).json({ success: false, code: 'not_found', message: 'This comment no longer exists' });
+    if (comment.author !== authorOf(req) && !isAdminRequest(req)) return res.status(403).json({ success: false, code: 'not_owner', message: 'Only the person who wrote this can delete it' });
+    await comments.remove(comment.id);
+    await updateCommentTotals(comment.pinId);
+    res.json({ success: true });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// Complain about a comment: two people hide it until an admin decides.
+// { block: true } also hides everything that person writes, for the one who asked.
+app.post('/api/comments/:id/flag', voteLimit, async (req, res) => {
+  try {
+    const me = authorOf(req);
+    if (!me) return res.status(400).json({ success: false, message: 'deviceId is required' });
+    const comment = await comments.get(req.params.id);
+    if (!comment) return res.status(404).json({ success: false, code: 'not_found', message: 'This comment no longer exists' });
+    if (comment.author === me) return res.status(400).json({ success: false, message: 'This is your own comment' });
+    const hidden = await comments.flag(comment, me);
+    if (req.body && req.body.block === true) await comments.block(me, comment.author);
+    await updateCommentTotals(comment.pinId);
+    res.json({ success: true, hidden });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+app.patch('/api/comments/:id', otpAuth.requireAdmin, async (req, res) => {
+  const action = req.body && req.body.action;
+  if (!['keep', 'remove'].includes(action)) return res.status(400).json({ success: false, message: 'action must be keep or remove' });
+  try {
+    const comment = await comments.get(req.params.id);
+    if (!comment) return res.status(404).json({ success: false, code: 'not_found', message: 'This comment no longer exists' });
+    await (action === 'keep' ? comments.keep(comment.id) : comments.remove(comment.id));
+    await updateCommentTotals(comment.pinId);
+    res.json({ success: true });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// ==========================================
+// 4C. NEWS ABOUT MY REPORTS
+// ==========================================
+// The phone asks now and then, also with the app closed, and shows what is new as
+// notifications. { ids: [hazards], since: time of the last answer }. Nothing is stored.
+app.post('/api/updates', limiter(10, 30, 'Too many requests. Try again later.'), async (req, res) => {
+  try {
+    const now = new Date().toISOString();
+    const ids = [...new Set((Array.isArray(req.body && req.body.ids) ? req.body.ids : []).filter(id => typeof id === 'string' && /^[\w-]{1,64}$/.test(id)))].slice(0, 100);
+    const asked = Date.parse(req.body && req.body.since);
+    // Never more than two weeks back; the first request only starts the clock
+    if (!ids.length || !Number.isFinite(asked)) return res.json({ success: true, now, data: [] });
+    const since = new Date(Math.max(asked, Date.now() - 14 * 24 * 3600 * 1000)).toISOString();
+    let list;
+    if (hazardsCollection) {
+      const _ids = ids.filter(id => ObjectId.isValid(id)).map(id => new ObjectId(id));
+      list = (await hazardsCollection.find({ _id: { $in: _ids } }, { projection: { type: 1, civicStatus: 1, civicUpdatedAt: 1, verifiedAt: 1 } }).toArray()).map(toPinDoc);
+    } else {
+      list = pins.filter(p => ids.includes(p.id));
+    }
+    const written = await comments.since(ids, since, authorOf(req) || '');
+    const data = [];
+    for (const p of list) {
+      const id = String(p.id);
+      if (p.civicStatus === 'resolved' && p.civicUpdatedAt > since) data.push({ id, type: p.type, kind: 'repaired' });
+      else if (p.verifiedAt > since) data.push({ id, type: p.type, kind: 'verified' });
+      const mine = written.filter(c => c.pinId === id);
+      if (mine.length) data.push({ id, type: p.type, kind: 'comment', count: mine.length, text: mine.sort((x, y) => (x.createdAt < y.createdAt ? 1 : -1))[0].text });
+    }
+    res.json({ success: true, now, data });
   } catch (error) {
     sendError(res, error);
   }
