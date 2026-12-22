@@ -157,7 +157,7 @@ class TripRecorder {
       if (dt <= 0) return;
       const derived = (d / dt) * 3.6;
       if (!this.steps.moved(d, gpsSpeed, c.accuracy)) {
-        if (now - prev.t > 5000) t.currentSpeedKmh = 0; // between two steps a walker has not stopped
+        if (now - prev.t > 9000) t.currentSpeedKmh = 0; // between two steps a walker has not stopped
         return;
       }
       if (gpsSpeed === null || gpsSpeed <= 1.5) point.speedKmh = +Math.min(derived, 250).toFixed(1);

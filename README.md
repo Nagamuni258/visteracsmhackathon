@@ -20,6 +20,7 @@
 
 **Warns while you drive**
 - Voice, sound and vibration 50 to 200 m ahead, earlier the faster you go. Only for hazards on your side and in front of you.
+- At night the phone's light blinks too.
 - Also with the screen off or in another app, if you turn on background detection.
 - Keeps working from a saved list without internet, and says "Possible pothole" until a second person confirms an automatic report.
 
@@ -57,7 +58,7 @@ flowchart LR
 | Part | Built with | Where |
 |---|---|---|
 | App | React 19, Vite, Tailwind, Leaflet, Capacitor 8 | `frontend/src` |
-| Android parts: background service, notifications, speech, flashlight | Java | `frontend/android/app/src/main/java/com/roadbump/app` |
+| Android parts: background service, notifications, speech, night flash | Java | `frontend/android/app/src/main/java/com/roadbump/app` |
 | Server | Node.js, Express 5, MongoDB, server-sent events | `backend` |
 | Bump classifier: training and drive simulator | Plain JavaScript | `ml` |
 

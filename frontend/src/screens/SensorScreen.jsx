@@ -144,7 +144,8 @@ export default function SensorScreen({ onToast, settings, onSettingsChange }) {
           ))}
         </div>
         <h2 className="text-sm font-bold text-slate-700 pt-1">{t('sensor.testAlerts')}</h2>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-4 gap-2">
+          <button type="button" className="h-10 rounded-xl bg-slate-100 text-xs font-bold text-slate-700" onClick={() => sensorEngine.emitEvent('flash', { reason: 'test' })}>{t('sensor.flash')}</button>
           <button type="button" className="h-10 rounded-xl bg-slate-100 text-xs font-bold text-slate-700" onClick={() => sensorEngine.playAlertTone('pothole', 4)}>{t('sensor.sound')}</button>
           <button type="button" className="h-10 rounded-xl bg-slate-100 text-xs font-bold text-slate-700" onClick={() => sensorEngine.vibrateForSeverity(4)}>{t('sensor.vibration')}</button>
           <button type="button" className="h-10 rounded-xl bg-slate-100 text-xs font-bold text-slate-700"

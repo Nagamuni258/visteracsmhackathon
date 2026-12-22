@@ -64,7 +64,7 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 47 | Confirmed hazards: "Still there?" after 60 days, fade after 90 | ✅ |
 | 48 | Warnings say "Possible" until a second person confirms an automatic report | ✅ |
 | 49 | Movement log ends after 30 minutes without movement; speed works without GPS speed | ✅; 🧑 confirm on a phone |
-| 45 | Flashlight button switches the phone's light | ✅; 🧑 confirm on a phone |
+| 45 | Night flash: the phone's light blinks before a hazard when it is dark | ✅; 🧑 confirm on a phone |
 
 ## Build commands
 

@@ -251,6 +251,8 @@ public class HazardDetectionService extends Service implements SensorEventListen
         String phrase = prefs.getString(kind + w.hazard.type, prefs.getString(kind + "hazard", "Hazard ahead, {m} meters"));
         String text = phrase.replace("{m}", String.valueOf(Math.max(10, Math.round(w.distance / 10f) * 10)));
         Notices.hazardAhead(this, w.hazard.id, text);
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        if (prefs.getBoolean("nightFlash", true) && (hour >= 19 || hour < 6)) TorchPlugin.blink(this);
         if (quietHours()) return;
         if (!prefs.getBoolean("voice", true)) { tone(); return; }
         Speaker.get(this).speak(text, prefs.getString("speechLang", "en-IN"), spoken -> { if (!spoken) tone(); });

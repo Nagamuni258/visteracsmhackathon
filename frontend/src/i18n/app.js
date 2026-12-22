@@ -141,9 +141,6 @@ export const APP_STRINGS = {
   'bg.count': ["Bumps found: {n}. Last: {type}", "मिले झटके: {n}। आख़िरी: {type}", "గుర్తించిన కుదుపులు: {n}. చివరిది: {type}"],
   'toast.hazardGone': ["This hazard was deleted", "यह ख़तरा हटा दिया गया है", "ఈ ప్రమాదం తొలగించబడింది"],
   'toast.comment': ["New comment on your {type}", "आपके {type} पर नई टिप्पणी", "మీ {type} పై కొత్త వ్యాఖ్య"],
-  'a11y.torch': ["Flashlight", "टॉर्च", "టార్చ్"],
-  'torch.none': ["No flashlight on this device", "इस डिवाइस में टॉर्च नहीं है", "ఈ పరికరంలో టార్చ్ లేదు"],
-  'torch.busy': ["The camera is in use by another app. Close it and try again.", "कैमरा दूसरे ऐप में चल रहा है। उसे बंद करके फिर कोशिश करें।", "కెమెరాను మరో యాప్ వాడుతోంది. దాన్ని మూసి మళ్లీ ప్రయత్నించండి."],
   'cm.title': ["Comments", "टिप्पणियाँ", "వ్యాఖ్యలు"],
   'cm.empty': ["No comments yet. Tell others what to watch for.", "अभी कोई टिप्पणी नहीं। दूसरों को बताएँ कि क्या ध्यान रखें।", "ఇంకా వ్యాఖ్యలు లేవు. దేనిపై జాగ్రత్త పడాలో ఇతరులకు చెప్పండి."],
   'cm.offline': ["Comments need internet. Try again when you are online.", "टिप्पणियों के लिए इंटरनेट चाहिए। ऑनलाइन होने पर फिर कोशिश करें।", "వ్యాఖ్యలకు ఇంటర్నెట్ అవసరం. ఆన్‌లైన్‌లో ఉన్నప్పుడు మళ్లీ ప్రయత్నించండి."],
@@ -199,4 +196,8 @@ export const APP_STRINGS = {
   'stale.ask': ["Is the {type} you passed still there?", "अभी रास्ते में मिला {type} क्या अब भी है?", "మీరు దాటిన {type} ఇంకా ఉందా?"],
   'stale.why': ["Nobody has confirmed it for 60 days. Answer only while standing still.", "60 दिनों से किसी ने पुष्टि नहीं की। रुककर ही जवाब दें।", "60 రోజులుగా ఎవరూ ధృవీకరించలేదు. ఆగి ఉన్నప్పుడు మాత్రమే జవాబు ఇవ్వండి."],
   'stale.note': ["Nobody has confirmed this since {date}.", "{date} के बाद किसी ने इसकी पुष्टि नहीं की।", "{date} తర్వాత ఎవరూ దీన్ని ధృవీకరించలేదు."],
+  'toast.flashOn': ["Night flash is on: the light blinks before a hazard when it is dark", "नाइट फ़्लैश चालू: अँधेरे में ख़तरे से पहले लाइट चमकेगी", "నైట్ ఫ్లాష్ ఆన్: చీకటిలో ప్రమాదానికి ముందు లైట్ మెరుస్తుంది"],
+  'toast.flashOff': ["Night flash is off", "नाइट फ़्लैश बंद", "నైట్ ఫ్లాష్ ఆఫ్"],
+  'sensor.flash': ["Flash", "फ़्लैश", "ఫ్లాష్"],
+  'settings.nightFlashHint': ["When it is dark, the phone's light and screen blink before a hazard", "अँधेरे में ख़तरे से पहले फ़ोन की लाइट और स्क्रीन चमकती है", "చీకటిలో ప్రమాదానికి ముందు ఫోన్ లైట్, స్క్రీన్ మెరుస్తాయి"],
 };

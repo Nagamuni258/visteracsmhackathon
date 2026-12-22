@@ -91,6 +91,7 @@ public class HazardServicePlugin extends Plugin {
             .putString("apiBase", call.getString("apiBase", ""))
             .putString("deviceId", call.getString("deviceId", "android-service"))
             .putString("token", call.getString("token", ""))
+            .putBoolean("nightFlash", Boolean.TRUE.equals(call.getBoolean("nightFlash", true)))
             .putBoolean("notify", Boolean.TRUE.equals(call.getBoolean("notify", true)))
             .putString("watch", call.getArray("watch", new JSArray()).toString())
             .putBoolean("voice", Boolean.TRUE.equals(call.getBoolean("voice", true)))

@@ -4,7 +4,6 @@ import { sensorEngine } from './services/sensorEngine';
 import { location } from './services/location';
 import { pinStore, pinId } from './services/pinStore';
 import { alerts } from './services/alerts';
-import { torch } from './services/torch';
 import { isOwnEvent } from './utils/ownEvent';
 import { isMyReport, watchedIds } from './utils/myReports';
 import { distanceMeters, formatDistance } from './utils/geo';
@@ -16,7 +15,7 @@ import { stillThere } from './services/stillThere';
 import { needsOnboarding } from './components/onboardingState';
 import { loadSettings, saveSettings, applySettings } from './components/settingsStore';
 import {
-  getLightLevel, startBackgroundDetection, stopBackgroundDetection,
+  getLightLevel, blinkLight, startBackgroundDetection, stopBackgroundDetection,
   isBackgroundDetectionRunning, onBackgroundHazard, onNotificationTap, syncBackgroundReportKeys, updateNativeSettings
 } from './utils/nativeBridge';
 
@@ -56,7 +55,6 @@ export default function App() {
   const toastTimer = useRef(null);
   const settingsRef = useRef(settings);
   const isAdmin = user?.role === 'admin';
-  const light = useService(torch);
   const { pin: old } = useService(stillThere);
 
   const showToast = useCallback(message => {
@@ -130,8 +128,10 @@ export default function App() {
       },
       // During quiet hours the flash replaces the sound; otherwise only with Night flash on, in the dark
       'roadbump:flash': async e => {
-        if (e.detail?.reason !== 'quiet-hours' && !settingsRef.current.nightFlash) return;
-        if ((await getLightLevel()).lowLight) flash(1500);
+        if (!['quiet-hours', 'test'].includes(e.detail?.reason) && !settingsRef.current.nightLight) return;
+        if (e.detail?.reason !== 'test' && !(await getLightLevel()).lowLight) return;
+        flash(1500);
+        if (e.detail?.reason !== 'quiet-hours' || settingsRef.current.nightLight) blinkLight();
       },
       'roadbump:detectionIgnored': e => showToast(e.detail.gpsFix ? t('toast.tooSlow', { kmh: e.detail.gate }) : t('toast.noGpsBump')),
       'roadbump:quickReport': () => setSheet(s => s || 'quick'),
@@ -154,9 +154,9 @@ export default function App() {
     saveSettings(next);
     updateNativeSettings(next);
   };
-  const toggleTorch = async () => {
-    const result = await torch.set(!light.on);
-    if (result !== 'ok') showToast(t(`torch.${result}`));
+  const toggleNightFlash = () => {
+    updateSettings({ ...settings, nightLight: !settings.nightLight });
+    showToast(t(settings.nightLight ? 'toast.flashOff' : 'toast.flashOn'));
   };
   const answerOld = async vote => {
     stillThere.close();
@@ -194,9 +194,9 @@ export default function App() {
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <button type="button" onClick={toggleTorch} aria-label={t('a11y.torch')} aria-pressed={light.on}
-              className={`w-12 h-12 flex items-center justify-center rounded-2xl clay-pill active:scale-95 transition-transform ${light.on ? 'bg-amber-400 text-amber-950' : 'bg-[#EEF2F7] text-slate-600'}`}>
-              <Icon name={light.on ? 'flashlight_on' : 'flashlight_off'} className="text-[20px]" />
+            <button type="button" onClick={toggleNightFlash} aria-label={t('settings.nightFlash')} aria-pressed={settings.nightLight}
+              className={`w-12 h-12 flex items-center justify-center rounded-2xl clay-pill active:scale-95 transition-transform ${settings.nightLight ? 'bg-amber-400 text-amber-950' : 'bg-[#EEF2F7] text-slate-600'}`}>
+              <Icon name={settings.nightLight ? 'flash_on' : 'flash_off'} className="text-[20px]" />
             </button>
             <button type="button" onClick={() => setSheet(user ? 'settings' : 'login')} aria-label={user ? user.phoneMasked : t('settings.signIn')}
               className={`w-12 h-12 rounded-2xl clay-pill flex flex-col items-center justify-center active:scale-95 transition-transform ${user ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700'}`}>

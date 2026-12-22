@@ -156,7 +156,7 @@ export default function SettingsSheet({
               </Row>
               {isNative() && settings.notify !== false && <Row icon="notifications_active" title={t('notice.try')} onClick={tryNotice} />}
               <Row icon="flash_on" title={t('settings.nightFlash')} subtitle={t('settings.nightFlashHint')}>
-                <Toggle label={t('settings.nightFlash')} on={settings.nightFlash} onChange={v => update({ nightFlash: v })} />
+                <Toggle label={t('settings.nightFlash')} on={settings.nightLight} onChange={v => update({ nightLight: v })} />
               </Row>
               <Row icon="bedtime" title={t('settings.quiet')} subtitle={t('settings.quietPick')}>
                 <select aria-label={t('settings.quiet')} value={settings.quiet || '22-5'}

@@ -5,7 +5,7 @@ The React app and its Android project. What it does and how to run it: [main REA
 | Folder | Contents |
 |---|---|
 | `src/screens` | HUD, Map, Report, Sensor and City screens |
-| `src/services` | One GPS watch, one hazard list, warnings, bump detection, movement log, flashlight |
+| `src/services` | One GPS watch, one hazard list, warnings, bump detection, movement log |
 | `src/utils` | Rules without a screen: motion, distances, offline queue |
 | `src/i18n` | English, Hindi and Telugu texts |
 | `android` | Android project and the Java plugins |

@@ -8,6 +8,7 @@ import { t, speechLang } from '../i18n';
 
 const AmbientLight = registerPlugin('AmbientLight');
 const HazardService = registerPlugin('HazardService');
+const Torch = registerPlugin('Torch');
 const Permissions = registerPlugin('RoadBumpPermissions');
 
 // ---- Runtime permissions ----
@@ -50,7 +51,9 @@ export const isNative = () => Capacitor.isNativePlatform();
 export async function getLightLevel() {
   if (isNative()) {
     try {
-      return { ...(await AmbientLight.getLightLevel()), source: 'native' };
+      const l = await AmbientLight.getLightLevel();
+      // The light sensor decides; a dimmed screen by day does not make it night
+      if (l.lux >= 0) return { ...l, lowLight: l.lux < 20, source: 'native' };
     } catch {
       /* plugin missing in an old APK */
     }
@@ -58,6 +61,11 @@ export async function getLightLevel() {
   // Web fallback: no brightness API, so treat night hours as dark
   const h = new Date().getHours();
   return { lowLight: h >= 19 || h < 6, brightness: -1, lux: -1, source: 'clock' };
+}
+
+// Night flash: three blinks of the phone's light
+export function blinkLight() {
+  if (isNative()) Torch.blink().catch(() => { /* no light */ });
 }
 
 // What Android needs to warn and notify in the user's language with the app closed
@@ -74,7 +82,7 @@ function serviceConfig(settings) {
     apiBase: api.getBaseUrl(), deviceId: getDeviceId(), token: getAuth()?.token || '',
     voice: settings.voiceAlerts !== false, quietStart, quietEnd, speechLang: speechLang(), texts,
     speedGateKmh: settings.speedGateKmH, thresholdG: SENSITIVITY[settings.sensitivity] || SENSITIVITY.normal,
-    notify: settings.notify !== false, watch: watchedIds()
+    nightFlash: settings.nightLight !== false, notify: settings.notify !== false, watch: watchedIds()
   };
 }
 
