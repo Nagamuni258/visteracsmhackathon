@@ -113,7 +113,7 @@ The Android unit tests need the Android SDK: `./gradlew :app:testDebugUnitTest` 
 - [docs/data-safety.md](docs/data-safety.md): answers for Google Play's data safety form
 - [docs/store](docs/store): store texts and graphics
 
-RoadBump began as the hackathon prototype *PotholeWatch*. The `PotholeWatch*.md` and `roadbump-*.md` files, `screenshots/` and `RoadBump.apk` are from that time and do not describe the current app.
+RoadBump began as the hackathon prototype *PotholeWatch*.
 
 ## Good to know
 
