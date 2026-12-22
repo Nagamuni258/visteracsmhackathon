@@ -34,6 +34,7 @@ class AlertService {
     this.state = {
       target: found ? found.pin : null,
       distance,
+      ahead: l.course !== null, // without a driving direction it is only "near"
       etaS: found && l.speedKmh >= MOVING_KMH ? Math.max(1, Math.round(found.distance / (l.speedKmh / 3.6))) : null
     };
     if (found) this.warn(found.pin, distance, l.speedKmh);
@@ -46,7 +47,7 @@ class AlertService {
     if (distance > range + 100) { this.announced.delete(id); this.passed.delete(id); }
     if (distance <= range && !this.announced.has(id)) {
       this.announced.add(id);
-      if (!sensorEngine.speakAlert(pin.type, distance, isUnconfirmed(pin))) sensorEngine.playAlertTone(pin.type, level);
+      if (!sensorEngine.speakAlert(pin.type, distance, isUnconfirmed(pin), location.state.course !== null)) sensorEngine.playAlertTone(pin.type, level);
       else sensorEngine.vibrateForSeverity(level);
       sensorEngine.emitEvent('flash', { reason: 'proximity' });
     }

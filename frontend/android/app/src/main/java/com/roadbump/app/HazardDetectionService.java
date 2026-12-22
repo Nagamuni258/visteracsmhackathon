@@ -210,16 +210,16 @@ public class HazardDetectionService extends Service implements SensorEventListen
         }
     }
 
+    /** The driving direction. Below 8 km/h it is noise; it is remembered through a stop at a junction. */
     private void updateHeading(Location loc) {
-        if (loc.hasBearing() && loc.hasSpeed() && loc.getSpeed() > 1.0f) {
-            heading = loc.getBearing();
-            headingAnchor = loc;
-        } else if (headingAnchor == null) {
-            headingAnchor = loc;
-        } else if (headingAnchor.distanceTo(loc) >= Math.max(8, loc.getAccuracy())) {
-            heading = (headingAnchor.bearingTo(loc) + 360) % 360;
-            headingAnchor = loc;
+        if (speedKmh() < 8) {
+            if (headingAnchor != null && (headingAnchor.distanceTo(loc) > 60 || loc.getTime() - headingAnchor.getTime() > 3 * 60_000)) heading = Double.NaN;
+            return;
         }
+        if (loc.hasBearing()) heading = loc.getBearing();
+        else if (headingAnchor != null && headingAnchor.distanceTo(loc) < Math.max(8, loc.getAccuracy())) return;
+        else if (headingAnchor != null) heading = (headingAnchor.bearingTo(loc) + 360) % 360;
+        headingAnchor = loc;
     }
 
     private double speedKmh() {

@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { hazardAhead, alertRange, distanceMeters, formatDistance, isUnconfirmed, isStale, SpeedEstimator, StepFilter, moveAlong } from '../src/utils/geo.js';
+import { hazardAhead, alertRange, distanceMeters, formatDistance, isUnconfirmed, isStale, SpeedEstimator, StepFilter, moveAlong, Course } from '../src/utils/geo.js';
 import { usedIcons, unknownIcons } from '../scripts/icon-names.mjs';
 
-const here = { latitude: 17.44, longitude: 78.38, heading: 0 };
+const here = { latitude: 17.44, longitude: 78.38, course: 0 };
 const M = 1 / 111195; // one metre north in degrees
 const pin = (north, east = 0, extra = {}) => ({ id: `${north},${east}`, latitude: 17.44 + north * M, longitude: 78.38 + east * M / Math.cos(17.44 * Math.PI / 180), status: 'provisional', heading: null, ...extra });
 const ahead = (pins, at = here) => hazardAhead(pins, at, 500)?.pin.id ?? null;
@@ -20,7 +20,7 @@ test('ignores the opposite lane and closed hazards', () => {
   assert.equal(ahead([pin(100, 0, { civicStatus: 'resolved' })]), null);
 });
 test('warns in every direction while the heading is unknown', () => {
-  assert.equal(ahead([pin(-50)], { ...here, heading: null }), '-50,0');
+  assert.equal(ahead([pin(-50)], { ...here, course: null }), '-50,0');
 });
 test('warning distance grows with speed, 50 to 200 m', () => {
   assert.deepEqual([0, 30, 60, 120].map(v => Math.round(alertRange(v))), [50, 100, 200, 200]);
@@ -92,4 +92,20 @@ test('distance: a walk and a drive are measured, a phone on a table stays at zer
     assert.ok(Math.abs(drive / 3300 - 1) < 0.04, `drive ${drive}`);
     assert.ok(table < 25, `half an hour on a table: ${table}`);
   }
+});
+
+test('a carried phone has no direction, so a hazard next to it is never hidden', () => {
+  const c = new Course(), at = (north, speedKmh, heading, s) => c.update({ latitude: 17.44 + north * M, longitude: 78.38, speedKmh, heading, time: s * 1000 });
+  assert.equal(at(0, 2, 84, 0), null);
+  assert.equal(ahead([pin(-12, 0, { heading: 200 })], { ...here, course: null }), '-12,0');
+  assert.equal(at(10, 30, 0, 10), 0);
+  assert.equal(at(15, 0, 170, 40), 0);     // waiting at a junction
+  assert.equal(at(15, 0, 170, 400), null); // parked
+  at(20, 30, 0, 410);
+  assert.equal(at(100, 5, 90, 440), null); // walked away from the car
+});
+
+test('hazards reported from a crossing road still count, the opposite lane does not', () => {
+  assert.equal(ahead([pin(100, 0, { heading: 90 })]), '100,0');
+  assert.equal(ahead([pin(100, 0, { heading: 175 })]), null);
 });

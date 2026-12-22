@@ -28,7 +28,7 @@ export default function QuickReport({ onClose, onToast }) {
       const res = await api.createPin({
         type, severity: 'Moderate', severityLevel: 2, source: 'quick_report',
         latitude: +at.latitude.toFixed(6), longitude: +at.longitude.toFixed(6),
-        speed: +at.speedKmh.toFixed(1), heading: at.heading === null ? undefined : Math.round(at.heading)
+        speed: +at.speedKmh.toFixed(1), heading: at.course === null ? undefined : Math.round(at.course)
       });
       if (!res.success) onToast(`⚠️ ${res.message}`);
       else {

@@ -112,7 +112,7 @@ class SensorEngine {
     const payload = {
       type, severity: severity.label, severityLevel: severity.level,
       latitude: +l.latitude.toFixed(6), longitude: +l.longitude.toFixed(6),
-      speed: +l.speedKmh.toFixed(1), heading: l.heading === null ? null : Math.round(l.heading),
+      speed: +l.speedKmh.toFixed(1), heading: l.course === null ? null : Math.round(l.course),
       source: 'vehicle_sensor', description: `Detected by phone sensors (${peakG.toFixed(1)} g)`
     };
     try {
@@ -156,11 +156,11 @@ class SensorEngine {
   }
 
   // "Pothole ahead, 50 meters", or "Possible pothole ahead, 50 meters". Returns false when nothing will be spoken.
-  speakAlert(type = 'pothole', distanceM = null, unconfirmed = false) {
+  speakAlert(type = 'pothole', distanceM = null, unconfirmed = false, ahead = true) {
     if (this.isQuietHours() || this.config.voiceAlerts === false) return false;
     const key = ['pothole', 'speed-breaker', 'metal-plate'].includes(type) ? type : 'hazard';
     const plain = t(`type.${key}`), name = unconfirmed ? t('type.maybe', { type: plain.toLowerCase() }) : plain;
-    const text = distanceM != null ? t('voice.ahead', { type: name, m: Math.max(10, Math.round(distanceM / 10) * 10) }) : t('voice.aheadShort', { type: name });
+    const text = distanceM != null ? t(ahead ? 'voice.ahead' : 'voice.near', { type: name, m: Math.max(10, Math.round(distanceM / 10) * 10) }) : t('voice.aheadShort', { type: name });
     if (nativeSpeak(text, speechLang(), () => this.playAlertTone(type))) return true; // Android's WebView has no speech of its own
     if (!window.speechSynthesis) return false;
     const u = new SpeechSynthesisUtterance(text);

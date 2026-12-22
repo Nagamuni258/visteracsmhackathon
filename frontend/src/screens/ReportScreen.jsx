@@ -34,7 +34,7 @@ function compressImage(dataUrl) {
 
 export default function ReportScreen({ onToast, onViewOnMap }) {
   const gps = useService(location);
-  const fix = gps.fix ? { lat: gps.latitude, lng: gps.longitude, acc: gps.accuracy, heading: gps.heading } : null;
+  const fix = gps.fix ? { lat: gps.latitude, lng: gps.longitude, acc: gps.accuracy, heading: gps.course } : null;
   const [photo, setPhoto] = useState(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState(null);

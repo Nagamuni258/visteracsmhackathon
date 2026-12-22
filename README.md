@@ -14,7 +14,7 @@
 
 <sub>The real app with sample hazards. Map © OpenStreetMap contributors.</sub>
 
-> **Status:** version 1.3.2, not on Google Play yet. Bump detection has been trained and measured on simulated drives only; it still has to prove itself on real roads.
+> **Status:** version 1.3.3, not on Google Play yet. Bump detection has been trained and measured on simulated drives only; it still has to prove itself on real roads.
 
 ## What it does
 

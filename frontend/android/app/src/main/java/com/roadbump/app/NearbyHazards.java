@@ -62,7 +62,7 @@ final class NearbyHazards {
             if (d > range + 100) announced.remove(h.id);
             if (d > range || d >= bestDistance) continue;
             if (!Double.isNaN(heading)) {
-                if (!Double.isNaN(h.heading) && angle(heading, h.heading) >= 45) continue; // opposite lane
+                if (!Double.isNaN(h.heading) && angle(heading, h.heading) >= 120) continue; // opposite lane
                 if (d >= 15 && angle(heading, bearing(lat, lng, h.lat, h.lng)) > 60) continue; // behind, or a side street
             }
             best = h;

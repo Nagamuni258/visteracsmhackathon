@@ -3,7 +3,7 @@ import { SENSITIVITY } from '../utils/motion';
 import { setLanguage, detectLanguage } from '../i18n';
 
 const KEY = 'roadbump_settings';
-const DEFAULTS = { voiceAlerts: true, notify: true, nightLight: true, speedGateKmH: 10, sensitivity: 'normal', quiet: '22-5', crashReports: true };
+const DEFAULTS = { voiceAlerts: true, notify: true, nightLight: true, speedGateKmH: 10, sensitivity: 'normal', background: false, quiet: '22-5', crashReports: true };
 
 export function loadSettings() {
   let saved = {};

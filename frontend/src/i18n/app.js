@@ -200,4 +200,10 @@ export const APP_STRINGS = {
   'toast.flashOff': ["Night flash is off", "नाइट फ़्लैश बंद", "నైట్ ఫ్లాష్ ఆఫ్"],
   'sensor.flash': ["Flash", "फ़्लैश", "ఫ్లాష్"],
   'settings.nightFlashHint': ["When it is dark, the phone's light and screen blink before a hazard", "अँधेरे में ख़तरे से पहले फ़ोन की लाइट और स्क्रीन चमकती है", "చీకటిలో ప్రమాదానికి ముందు ఫోన్ లైట్, స్క్రీన్ మెరుస్తాయి"],
+  'radar.away': ["{type} {d} away", "{type}, {d} दूर", "{type}, {d} దూరంలో"],
+  'radar.nearest': ["Nearest hazard around you", "आपके आसपास सबसे नज़दीकी ख़तरा", "మీ చుట్టూ దగ్గరి ప్రమాదం"],
+  'radar.clearNear': ["No hazards nearby", "आसपास कोई ख़तरा नहीं", "సమీపంలో ప్రమాదాలు లేవు"],
+  'radar.noneNear': ["Nothing reported within {m} m around you", "आपके {m} मीटर के दायरे में कोई रिपोर्ट नहीं", "మీ చుట్టూ {m} మీ. లోపు రిపోర్ట్‌లు లేవు"],
+  'radar.scanAround': ["Checking {m} m around you", "आपके आसपास {m} मीटर की जाँच", "మీ చుట్టూ {m} మీ. తనిఖీ"],
+  'voice.near': ["{type} nearby, {m} meters", "पास में {type}, {m} मीटर", "దగ్గరలో {type}, {m} మీటర్లు"],
 };

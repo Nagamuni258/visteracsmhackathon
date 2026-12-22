@@ -20,19 +20,20 @@ export const headingDiff = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180)
 export const formatDistance = m => (m == null ? '—' : m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
 
 const CLOSED = ['flagged', 'faded', 'resolved'];
-const SAME_DIRECTION_DEG = 45; // reports from the opposite lane are not ours
+const OPPOSITE_DEG = 120;      // reported from the opposite lane: not ours
 const AHEAD_DEG = 60;          // wider than the road ahead, narrower than side streets
 
 // Nearest open hazard ahead: { pin, distance } or null.
-// position: { latitude, longitude, heading } with heading null when unknown.
+// position: { latitude, longitude, course }. Without a course (standing, walking) nothing is
+// hidden for being behind or in another lane: the nearest one counts.
 export function hazardAhead(pins, position, rangeM) {
-  const { latitude, longitude, heading } = position;
+  const { latitude, longitude, course: heading = null } = position;
   const dLat = rangeM / 111000;
   let best = null;
   for (const pin of pins) {
     if (Math.abs(pin.latitude - latitude) > dLat) continue; // cheap test first
     if (CLOSED.includes(pin.status) || pin.civicStatus === 'resolved') continue;
-    if (heading != null && pin.heading != null && headingDiff(heading, pin.heading) >= SAME_DIRECTION_DEG) continue;
+    if (heading != null && pin.heading != null && headingDiff(heading, pin.heading) >= OPPOSITE_DEG) continue;
     const distance = distanceMeters(latitude, longitude, pin.latitude, pin.longitude);
     if (distance > rangeM || (best && distance >= best.distance)) continue;
     if (heading != null && distance >= 15 && headingDiff(heading, bearingDegrees(latitude, longitude, pin.latitude, pin.longitude)) > AHEAD_DEG) continue;
@@ -92,5 +93,18 @@ export class StepFilter {
     if (this.far < 2) return false;
     this.far = 0;
     return true;
+  }
+}
+
+// The driving direction. GPS knows it only at some speed: the direction of a phone that is
+// carried or lies still is noise. It is remembered through a stop at a junction.
+const COURSE_KMH = 8, COURSE_KEEP_MS = 3 * 60000, COURSE_KEEP_M = 60;
+export class Course {
+  constructor() { this.last = null; }
+
+  update({ latitude, longitude, heading, speedKmh, time }) {
+    if (heading !== null && speedKmh >= COURSE_KMH) this.last = { heading, latitude, longitude, time };
+    else if (this.last && (time - this.last.time > COURSE_KEEP_MS || distanceMeters(this.last.latitude, this.last.longitude, latitude, longitude) > COURSE_KEEP_M)) this.last = null;
+    return this.last ? this.last.heading : null;
   }
 }

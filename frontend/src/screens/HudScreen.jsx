@@ -49,8 +49,8 @@ function GpsCard() {
 }
 
 function RadarHeadline() {
-  const { target, distance, etaS } = useService(alerts);
-  const { fix, speedKmh } = useService(location);
+  const { target, distance, etaS, ahead } = useService(alerts);
+  const { fix, speedKmh, course } = useService(location);
   const { pins, loaded, online, updatedAt } = useService(pinStore);
   const known = loaded || updatedAt; // never say "clear" without a list to check
   const close = distance !== null && distance <= 10;
@@ -65,7 +65,7 @@ function RadarHeadline() {
           </span>
           <div className="min-w-0">
             <h2 className="text-sm font-extrabold text-red-700">{t('radar.title')}</h2>
-            <p className="text-[11px] font-semibold text-slate-600">{target ? t('radar.near') : t('radar.scanning', { m: RADAR_RANGE_M })}</p>
+            <p className="text-[11px] font-semibold text-slate-600">{target ? t(ahead ? 'radar.near' : 'radar.nearest') : t(course === null ? 'radar.scanAround' : 'radar.scanning', { m: RADAR_RANGE_M })}</p>
           </div>
         </div>
         <span className="shrink-0 px-3 py-1.5 rounded-full text-xs font-bold font-mono text-slate-700 bg-white/80 border border-slate-200">{Math.round(speedKmh)} km/h</span>
@@ -73,13 +73,13 @@ function RadarHeadline() {
 
       <div aria-live="polite">
         <p className={`text-2xl font-extrabold tracking-tight leading-tight ${target ? (near ? 'text-red-600' : 'text-clay-dark') : known && fix ? 'text-emerald-700' : 'text-amber-700'}`}>
-          {target ? (close ? t('radar.now', { type: hazardName(target) }) : t('radar.ahead', { type: hazardName(target), d: formatDistance(distance) }))
-            : !fix ? t('radar.locating') : known ? t('radar.clear') : t('radar.unknown')}
+          {target ? (close ? t('radar.now', { type: hazardName(target) }) : t(ahead ? 'radar.ahead' : 'radar.away', { type: hazardName(target), d: formatDistance(distance) }))
+            : !fix ? t('radar.locating') : known ? t(course === null ? 'radar.clearNear' : 'radar.clear') : t('radar.unknown')}
         </p>
         <p className="text-xs font-semibold text-slate-600 mt-1">
           {target
             ? [target.severity && t(`sev.${target.severity}`), t('radar.confirms', { n: target.confirmations || 1 }), etaS && t('radar.eta', { s: etaS })].filter(Boolean).join(' • ')
-            : known && fix ? t('radar.none', { m: RADAR_RANGE_M }) : ''}
+            : known && fix ? t(course === null ? 'radar.noneNear' : 'radar.none', { m: RADAR_RANGE_M }) : ''}
         </p>
         <p className="text-[11px] font-medium text-slate-600 truncate mt-0.5">
           {!online && updatedAt ? t('radar.savedFrom', { time: new Date(updatedAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) })

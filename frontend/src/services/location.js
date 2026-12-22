@@ -2,7 +2,7 @@
 // phone runs one GPS request instead of one per screen. It stops while the app is hidden.
 // GPS answers once a second; in between, the position moves on with the last speed and
 // direction, so distances count down smoothly instead of lagging behind.
-import { bearingDegrees, distanceMeters, moveAlong, SpeedEstimator } from '../utils/geo';
+import { bearingDegrees, distanceMeters, moveAlong, SpeedEstimator, Course } from '../utils/geo';
 
 const TICK_MS = 250;
 const PREDICT_MS = 2000;   // without a new position, stop guessing after this
@@ -10,12 +10,13 @@ const PREDICT_KMH = 5;     // slower than this the direction is not reliable eno
 
 class LocationService {
   constructor() {
-    this.state = { fix: false, latitude: null, longitude: null, accuracy: null, speedKmh: 0, heading: null, time: 0, denied: false };
+    this.state = { fix: false, latitude: null, longitude: null, accuracy: null, speedKmh: 0, heading: null, course: null, time: 0, denied: false };
     this.listeners = new Set();
     this.watchId = null;
     this.started = false;
     this.anchor = null;
     this.estimator = new SpeedEstimator();
+    this.course = new Course();
   }
 
   start() {
@@ -54,6 +55,7 @@ class LocationService {
       latitude: c.latitude, longitude: c.longitude, accuracy: Math.round(c.accuracy),
       speedKmh, heading: this.direction(c, speedKmh), time: Date.now()
     };
+    this.state.course = this.course.update(this.state);
     this.real = this.state;
     this.emit(pos);
     clearInterval(this.ticker);

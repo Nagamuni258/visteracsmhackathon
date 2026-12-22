@@ -676,6 +676,8 @@ function publicPin(pin, { includePhoto = false } = {}) {
   const stored = rest.hasPhoto === true || (typeof rest.photoUrl === 'string' && rest.photoUrl.length > 0);
   const hasPhoto = stored && !rest.contentHidden;
   if (rest.contentHidden) rest.description = '';
+  // Sent by older app versions from a phone standing still: a direction that means nothing
+  if (!(rest.speed >= 8)) rest.heading = null;
   if (!includePhoto) delete rest.photoUrl;
   return { ...rest, hasPhoto };
 }

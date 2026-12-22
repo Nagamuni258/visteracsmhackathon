@@ -78,7 +78,11 @@ export default function App() {
       if (!cfg.user && api.getUser()) { api.signOut(); setUser(null); } // the sign-in expired
       if (cfg.required && !cfg.user) setSheet('login');
     }).catch(() => {});
-    isBackgroundDetectionRunning().then(setBackground);
+    // Installing an update or a restart of the phone stops it: carry on if it was switched on
+    isBackgroundDetectionRunning().then(async on => {
+      if (!on && settingsRef.current.background) on = await startBackgroundDetection(settingsRef.current).then(() => true, () => false);
+      setBackground(on);
+    });
     const tellNative = () => updateNativeSettings(settingsRef.current);
     tellNative();
     window.addEventListener('roadbump:watchChanged', tellNative);
@@ -172,6 +176,7 @@ export default function App() {
     try {
       if (background) await stopBackgroundDetection(); else await startBackgroundDetection(settings);
       setBackground(!background);
+      updateSettings({ ...settingsRef.current, background: !background });
       showToast(t(background ? 'toast.bgOff' : 'toast.bgOn'));
     } catch (e) {
       showToast(`⚠️ ${e.message || e}`);

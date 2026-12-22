@@ -638,3 +638,8 @@ test('people who voted before can answer again after a month without news', asyn
   assert.equal((await vote(3, 'reject')).body.code, 'already_voted'); // once
   assert.equal((await vote(2, 'reject')).body.data.status, 'flagged');
 });
+
+test('a direction is shown only when the reporter was driving', async () => {
+  const heading = async speed => (await reportAt(spot(), 1, { heading: 298, speed })).data.heading;
+  assert.deepEqual([await heading(0), await heading(undefined), await heading(30)], [null, null, 298]);
+});
