@@ -1,0 +1,27 @@
+{
+  "checked": "2026-12-24",
+  "channels": [
+    {
+      "id": "ghmc",
+      "area": { "lat": 17.41, "lng": 78.47, "km": 40 },
+      "name": ["GHMC (Hyderabad city roads)", "GHMC (हैदराबाद शहर की सड़कें)", "GHMC (హైదరాబాద్ నగర రోడ్లు)"],
+      "note": ["Needs your mobile number for a code. Areas that moved to the Cyberabad or Malkajgiri corporation belong to that corporation.", "कोड के लिए आपका मोबाइल नंबर चाहिए। जो इलाक़े साइबराबाद या मल्काजगिरी निगम में गए हैं, वे उसी निगम के हैं।", "కోడ్ కోసం మీ మొబైల్ నంబర్ అవసరం. సైబరాబాద్ లేదా మల్కాజిగిరి కార్పొరేషన్‌కు మారిన ప్రాంతాలు ఆ కార్పొరేషన్‌కే చెందుతాయి."],
+      "web": "https://igs.ghmc.gov.in/operator/send_otp_mobile",
+      "app": { "name": "My CURE", "url": "https://play.google.com/store/apps/details?id=cgg.gov.ghmc" },
+      "phone": "04021111111"
+    },
+    {
+      "id": "nhai",
+      "name": ["National highway (NHAI)", "राष्ट्रीय राजमार्ग (NHAI)", "జాతీయ రహదారి (NHAI)"],
+      "note": ["For roads with an NH number. 1033 is free, day and night.", "NH नंबर वाली सड़कों के लिए। 1033 मुफ़्त है, दिन-रात।", "NH నంబర్ ఉన్న రోడ్ల కోసం. 1033 ఉచితం, రాత్రింబవళ్లు."],
+      "app": { "name": "Rajmargyatra", "url": "https://play.google.com/store/apps/details?id=com.nhai.rajmargyatra" },
+      "phone": "1033"
+    },
+    {
+      "id": "cpgrams",
+      "name": ["Any other road in India (CPGRAMS)", "भारत की कोई और सड़क (CPGRAMS)", "భారతదేశంలో ఇతర రోడ్లు (CPGRAMS)"],
+      "note": ["The central government's complaint portal passes it to the right office. Needs a free account.", "केंद्र सरकार का शिकायत पोर्टल इसे सही दफ़्तर तक भेजता है। मुफ़्त खाता चाहिए।", "కేంద్ర ప్రభుత్వ ఫిర్యాదు పోర్టల్ దీన్ని సరైన కార్యాలయానికి పంపుతుంది. ఉచిత ఖాతా అవసరం."],
+      "web": "https://pgportal.gov.in/Home/LodgeGrievance"
+    }
+  ]
+}

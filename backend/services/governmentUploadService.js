@@ -1,103 +1,40 @@
-// Government PDF Upload Service for RoadBump
-// Integrates with government platforms (API Setu, CPGRAMS, municipal APIs) for automatic PDF submission
+// Sends a report to a road department's API: the PDF plus the facts as JSON. Which address
+// and key to use comes from the server settings (GOVERNMENT_API_*); the department has to
+// provide them.
+const TIMEOUT_MS = 60 * 1000;
 
-const https = require('https');
-const http = require('http');
+const config = () => ({
+  enabled: process.env.GOVERNMENT_API_AUTO_UPLOAD_ENABLED === 'true',
+  url: process.env.GOVERNMENT_API_URL || '',
+  key: process.env.GOVERNMENT_API_KEY || ''
+});
+const isConfigured = () => { const c = config(); return c.enabled && !!c.url && !!c.key; };
 
-/**
- * Upload PDF buffer to government API endpoint
- * @param {Buffer} pdfBuffer - The PDF file as a Buffer
- * @param {Object} metadata - Report metadata to send alongside PDF
- * @param {Object} config - Government API configuration
- * @returns {Promise<Object>} Result object with success status and data/error
- */
-function uploadPDFToGovernment(pdfBuffer, metadata, config) {
-  return new Promise((resolve, reject) => {
-    // Check if upload is enabled
-    if (!config.enabled || !config.apiUrl || !config.apiKey) {
-      resolve({ success: false, reason: 'Government upload not configured or disabled' });
-      return;
-    }
-
-    // Parse the URL
-    let url;
-    try {
-      url = new URL(config.apiUrl);
-    } catch (e) {
-      resolve({ success: false, error: `Invalid government API URL: ${config.apiUrl}` });
-      return;
-    }
-
-    // Prepare form data (multipart/form-data)
-    const boundary = `----WebKitFormBoundary${Date.now()}`;
-    const payloadParts = [];
-
-    // Add PDF file part
-    payloadParts.push(`--${boundary}`);
-    payloadParts.push(`Content-Disposition: form-data; name="report"; filename="RoadBump-Report-${metadata.pinId || 'unknown'}.pdf"`);
-    payloadParts.push('Content-Type: application/pdf');
-    payloadParts.push('');
-    payloadParts.push(pdfBuffer.toString('binary')); // Note: For large files, better to stream
-    payloadParts.push(`--${boundary}`);
-
-    // Add metadata part
-    payloadParts.push(`Content-Disposition: form-data; name="metadata"`);
-    payloadParts.push('Content-Type: application/json');
-    payloadParts.push('');
-    payloadParts.push(JSON.stringify(metadata));
-    payloadParts.push(`--${boundary}--`);
-
-    const payload = payloadParts.join('\r\n');
-
-    // Prepare request options
-    const options = {
+// Resolves to { ok, reference } or { ok: false, retry, error }. `retry`: worth trying later.
+async function uploadReport(pdf, metadata) {
+  const { url, key } = config();
+  const form = new FormData();
+  form.append('report', new Blob([pdf], { type: 'application/pdf' }), `RoadBump-${String(metadata.pinId).replace(/[^\w-]/g, '')}.pdf`);
+  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+  let res;
+  try {
+    res = await fetch(url, {
       method: 'POST',
-      hostname: url.hostname,
-      port: url.port || (url.protocol === 'https:' ? 443 : 80),
-      path: url.pathname + url.search,
-      headers: {
-        'Content-Type': `multipart/form-data; boundary=${boundary}`,
-        'Authorization': `Bearer ${config.apiKey}`,
-        // Optional: Add other headers as required by specific government APIs
-        // 'X-API-Key': config.apiKey, // Alternative auth method
-        'Accept': 'application/json',
-        'Content-Length': Buffer.byteLength(payload)
-      }
-    };
-
-    // Choose http or https module based on protocol
-    const client = url.protocol === 'https:' ? https : http;
-
-    const req = client.request(options, (res) => {
-      let data = '';
-      res.on('data', chunk => data += chunk);
-      res.on('end', () => {
-        try {
-          const parsedData = JSON.parse(data);
-          if (res.statusCode >= 200 && res.statusCode < 300) {
-            resolve({ success: true, data: parsedData });
-          } else {
-            resolve({ success: false, error: `Government API returned status ${res.statusCode}`, details: parsedData });
-          }
-        } catch (e) {
-          // If response is not JSON
-          if (res.statusCode >= 200 && res.statusCode < 300) {
-            resolve({ success: true, data: data });
-          } else {
-            resolve({ success: false, error: `Government API returned status ${res.statusCode}`, details: data });
-          }
-        }
-      });
+      // The same report always has the same key, so a repeated send need not be filed twice
+      headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', 'Idempotency-Key': `roadbump-${metadata.pinId}` },
+      body: form,
+      redirect: 'error', // never hand the key to another address
+      signal: AbortSignal.timeout(TIMEOUT_MS)
     });
-
-    req.on('error', (err) => {
-      reject({ success: false, error: `Request failed: ${err.message}` });
-    });
-
-    // Write payload and end request
-    req.write(payload);
-    req.end();
-  });
+  } catch (e) {
+    return { ok: false, retry: true, error: e.name === 'TimeoutError' ? 'No answer within a minute' : 'Could not be reached' };
+  }
+  const text = await res.text().catch(() => '');
+  if (!res.ok) return { ok: false, retry: res.status === 408 || res.status === 429 || res.status >= 500, error: `Refused with status ${res.status}` };
+  let body = {};
+  try { body = JSON.parse(text) || {}; } catch { /* some answer in plain text */ }
+  const reference = body.reference ?? body.complaintId ?? body.ticketId ?? body.id ?? null;
+  return { ok: true, reference: reference === null ? null : String(reference).slice(0, 64) };
 }
 
-module.exports = { uploadPDFToGovernment };
+module.exports = { isConfigured, uploadReport };

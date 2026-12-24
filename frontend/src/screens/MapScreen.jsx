@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { api, HYD_DEFAULT_COORDS } from '../api';
@@ -8,6 +9,8 @@ import { distanceMeters, formatDistance, isStale, lastSeen } from '../utils/geo'
 import { location } from '../services/location';
 import { pinStore, pinId } from '../services/pinStore';
 import Comments from '../components/Comments';
+import FileComplaint, { complaintText } from '../components/FileComplaint';
+import { complaintFor } from '../utils/complaints';
 import { useService, hazardName, TYPE_ICON, SEVERITY_COLORS } from '../components/ui';
 import { t } from '../i18n';
 import { createTileLayer, TILE_PROVIDERS, DEFAULT_PROVIDER, downloadArea, countAreaTiles } from '../utils/tileCache';
@@ -118,6 +121,7 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
   const [votedIds, setVotedIds] = useState(() => new Set());
   const [selectedId, setSelectedId] = useState(null);
   const [confirmFlag, setConfirmFlag] = useState(false);
+  const [filing, setFiling] = useState(null); // hazard whose complaint sheet is open
   const [listOpen, setListOpen] = useState(false);
   const [clickedCoords, setClickedCoords] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
@@ -340,17 +344,8 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
     }
   };
 
-  // A ready-to-send message for the road department or a neighbours' group
   const share = async () => {
-    const id = pinKey(sel);
-    const type = typeLabel(sel.type);
-    const lines = [
-      t('share.body', { type, sev: sel.severity ? t(`sev.${sel.severity}`) : '—', place: sel.address, date: new Date(sel.createdAt).toLocaleDateString(), n: sel.confirmations || 1 }),
-      `https://www.google.com/maps/search/?api=1&query=${sel.latitude},${sel.longitude}`,
-      sel.hasPhoto && `${t('share.photo')}: ${api.getPhotoUrl(id)}`,
-      `${t('share.pdf')}: ${api.getReportPdfUrl(id)}`
-    ];
-    if (await shareText(t('share.subject', { type }), lines.filter(Boolean).join('\n')) === 'copied') onToast(t('share.copied'));
+    if (await shareText(t('share.subject', { type: typeLabel(sel.type) }), complaintText(sel)) === 'copied') onToast(t('share.copied'));
   };
 
   const dropPin = async (lat, lng) => {
@@ -435,6 +430,8 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
           </button>
         </div>
       </div>
+
+      {filing && createPortal(<FileComplaint pin={filing} onClose={() => setFiling(null)} onToast={onToast} />, document.body)}
 
       {/* Bottom sheet */}
       <div className="absolute inset-x-0 bottom-0 z-[500] px-3 pb-3 flex flex-col gap-2 pointer-events-none">
@@ -535,6 +532,10 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
               </button>
             </div>
             )}
+            <button type="button" onClick={() => setFiling(sel)} className="h-11 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-sm font-bold flex items-center justify-center gap-1.5">
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">account_balance</span> {complaintFor(pinKey(sel)) ? t('fc.done', { n: complaintFor(pinKey(sel)).number }) : t('fc.button')}
+            </button>
+            {sel.cityUpload?.status === 'sent' && <p className="text-xs text-emerald-800">{t('city.sentPublic', { date: new Date(sel.cityUpload.at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) })}</p>}
             <div className="flex items-center justify-between gap-2 text-xs font-semibold">
               <button type="button" onClick={share} className="h-9 text-[#1A73E8] flex items-center gap-1"><span aria-hidden="true" className="material-symbols-outlined text-[18px]">share</span> {t('share.button')}</button>
               {!selMine && (sel.hasPhoto || sel.description) && (confirmFlag

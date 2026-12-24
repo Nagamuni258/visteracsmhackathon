@@ -14,7 +14,7 @@
 
 <sub>The real app with sample hazards. Map © OpenStreetMap contributors.</sub>
 
-> **Status:** version 1.3.3, not on Google Play yet. Bump detection has been trained and measured on simulated drives only; it still has to prove itself on real roads.
+> **Status:** version 1.4.0, not on Google Play yet. Bump detection has been trained and measured on simulated drives only; it still has to prove itself on real roads.
 
 ## What it does
 
@@ -39,7 +39,9 @@
 - Motion data stays on the phone. Device IDs and reporter IDs are never shown to others.
 
 **Helps get it repaired**
-- Share a ready-made complaint with map link and PDF, get a notification when your report is confirmed, answered or repaired.
+- File an official complaint: the app opens the right website, app or phone line with the text ready to paste, and keeps your complaint number.
+- Once a road department provides access, approved hazards can be sent to its API automatically. None is connected yet.
+- Get a notification when your report is confirmed, answered or repaired.
 - Admins get a City screen to approve, dispatch and close hazards.
 
 ## How it works

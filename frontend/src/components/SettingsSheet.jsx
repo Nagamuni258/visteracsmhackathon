@@ -6,7 +6,7 @@ import { resetOnboarding } from './onboardingState';
 import { getCacheStats, clearTileCache } from '../utils/tileCache';
 import { t, LANGUAGES } from '../i18n';
 
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.3.3';
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.4.0';
 function Row({ icon, title, subtitle, children, onClick, danger }) {
   const Tag = onClick ? 'button' : 'div';
   return (

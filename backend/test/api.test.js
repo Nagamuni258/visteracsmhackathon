@@ -643,3 +643,82 @@ test('a direction is shown only when the reporter was driving', async () => {
   const heading = async speed => (await reportAt(spot(), 1, { heading: 298, speed })).data.heading;
   assert.deepEqual([await heading(0), await heading(undefined), await heading(30)], [null, null, 298]);
 });
+
+// ---- Road department ----
+const http = require('node:http');
+async function withCity(answer, run) {
+  const got = [];
+  const city = http.createServer((q, r) => { const c = []; q.on('data', d => c.push(d)); q.on('end', () => { got.push({ headers: q.headers, body: Buffer.concat(c) }); const [status, body, headers] = answer(got.length); setTimeout(() => { r.writeHead(status, headers); r.end(body); }, 30); }); });
+  await new Promise(ok => city.listen(0, '127.0.0.1', ok));
+  Object.assign(process.env, { GOVERNMENT_API_AUTO_UPLOAD_ENABLED: 'true', GOVERNMENT_API_URL: `http://127.0.0.1:${city.address().port}/reports`, GOVERNMENT_API_KEY: 'city-key' });
+  try { await run(got); } finally { process.env.GOVERNMENT_API_AUTO_UPLOAD_ENABLED = 'false'; await new Promise(ok => city.close(ok)); }
+}
+const approve = async () => { const { data } = await makePin(); await call('PATCH', `/api/pins/${data.id}/approve`, { headers: ADMIN }); return data; };
+const asAdmin = async pin => (await call('GET', '/api/pins', { headers: (await admin()).auth })).body.data.find(p => p.id === pin.id).cityUpload;
+const until = async check => { for (let i = 0; i < 100; i++) { const v = await check(); if (v) return v; await new Promise(r => setTimeout(r, 20)); } throw new Error('waited too long'); };
+
+test('an approved hazard reaches the city with an undamaged PDF, once', async () => {
+  await withCity(() => [201, '{"reference":"RD-77"}'], async got => {
+    const pin = await approve();
+    const state = await until(async () => { const s = await asAdmin(pin); return s?.status === 'sent' && s; });
+    assert.deepEqual([state.reference, state.tries], ['RD-77', 1]);
+    const { headers, body } = got[0], start = body.indexOf('%PDF-'), end = body.lastIndexOf('%%EOF');
+    assert.equal(headers.authorization, 'Bearer city-key');
+    assert.equal(headers['idempotency-key'], `roadbump-${pin.id}`);
+    // Every compressed part of the PDF can still be opened
+    const pdf = body.subarray(start, end), zlib = require('node:zlib');
+    let at = 0, parts = 0;
+    while ((at = pdf.indexOf('stream\n', at)) > 0) { if (pdf.subarray(at - 3, at).toString() !== 'end') { zlib.inflateSync(pdf.subarray(at + 7, pdf.indexOf('\nendstream', at))); parts++; } at += 7; }
+    assert.ok(parts > 0);
+    const facts = JSON.parse(/name="metadata"[\s\S]*?\r\n\r\n([\s\S]*?)\r\n--/.exec(body.toString('latin1'))[1]);
+    assert.equal(facts.hazardType, 'pothole');
+    assert.ok(!('reporterId' in facts));
+    await call('PATCH', `/api/pins/${pin.id}/approve`, { headers: ADMIN });
+    await call('POST', `/api/pins/${pin.id}/city-upload`, { headers: ADMIN });
+    assert.equal(got.length, 1);
+    assert.deepEqual(Object.keys((await pinNow(pin)).cityUpload).sort(), ['at', 'status']); // the public sees no more
+  });
+});
+
+test('a city server in trouble is asked again later; a refusal is not', async () => {
+  await withCity(n => (n < 3 ? [503, ''] : [200, 'ok']), async got => {
+    const pin = await approve();
+    const first = await until(async () => { const s = await asAdmin(pin); return s?.at && s; });
+    assert.deepEqual([first.status, first.tries, first.error], ['waiting', 1, 'Refused with status 503']);
+    assert.equal((await pinNow(pin)).cityUpload, undefined);
+    await _testing.retryCityUploads();
+    assert.equal(got.length, 1); // not due yet
+    _testing.makeCityUploadDue(pin.id);
+    await Promise.all([_testing.retryCityUploads(), _testing.retryCityUploads()]);
+    assert.equal(got.length, 2); // two at once send it once
+    _testing.makeCityUploadDue(pin.id);
+    await _testing.retryCityUploads();
+    assert.equal((await asAdmin(pin)).status, 'sent');
+  });
+  await withCity(n => (n === 1 ? [401, ''] : n === 2 ? [302, '', { Location: 'http://127.0.0.1:1/' }] : [200, '{}']), async got => {
+    const pin = await approve();
+    assert.equal((await until(async () => { const s = await asAdmin(pin); return s?.at && s; })).status, 'failed');
+    const again = () => call('POST', `/api/pins/${pin.id}/city-upload`, { headers: ADMIN }).then(r => r.body.data.cityUpload.status);
+    assert.equal(await again(), 'waiting'); // the key is never sent on to another address
+    assert.equal(await again(), 'sent');
+    assert.equal(got.length, 3);
+  });
+});
+
+test('without a connected city nothing is sent and the button says so', async () => {
+  const pin = await approve();
+  assert.equal(await asAdmin(pin), undefined);
+  assert.equal((await call('POST', `/api/pins/${pin.id}/city-upload`, { headers: ADMIN })).body.code, 'not_configured');
+  assert.equal((await call('POST', `/api/pins/${pin.id}/city-upload`)).status, 401);
+});
+
+test('complaint channels: secure links, dialable numbers, all three languages', async () => {
+  const { channels } = (await call('GET', '/api/complaint-channels')).body;
+  assert.ok(channels.length >= 3 && channels.some(c => !c.area));
+  for (const c of channels) {
+    for (const url of [c.web, c.app?.url].filter(Boolean)) assert.match(url, /^https:\/\/([\w.-]+\.gov\.in|play\.google\.com)\//);
+    if (c.phone) assert.match(c.phone, /^\d{4,12}$/);
+    assert.ok(c.web || c.app || c.phone);
+    for (const texts of [c.name, c.note]) assert.equal(texts.filter(Boolean).length, 3);
+  }
+});

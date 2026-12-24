@@ -128,6 +128,12 @@ export default function CivicScreen({ onToast, onNavigateToMap }) {
     }
     return { success: true };
   });
+  const sendCity = () => run('city', async () => {
+    const res = await api.sendToCity(key(selected));
+    if (res.code === 'not_configured') throw new Error(t('city.none'));
+    if (res.success) onToast(t(`city.toast.${res.data.cityUpload?.status || 'waiting'}`));
+    return res;
+  });
   const sendSheets = () => run('sheets', async () => {
     const res = await api.syncToGoogleSheets(key(selected));
     if (res && res.success) onToast(t('civic.toastSheets'));
@@ -147,10 +153,10 @@ export default function CivicScreen({ onToast, onNavigateToMap }) {
         </button>
       </div>
 
-      <div className="grid grid-cols-5 gap-1.5">
+      <div className="flex gap-1.5 overflow-x-auto no-scrollbar -mx-4 px-4">
         {QUEUES.map(q => (
           <button key={q.id} type="button" onClick={() => { setQueue(q.id); setSelectedId(null); }}
-            className={`rounded-2xl p-2.5 text-left border ${queue === q.id ? 'bg-[#1A73E8] border-[#1A73E8] text-white' : 'bg-white border-slate-200 text-slate-700'}`}>
+            className={`rounded-2xl p-2.5 text-left border min-w-[88px] flex-1 shrink-0 ${queue === q.id ? 'bg-[#1A73E8] border-[#1A73E8] text-white' : 'bg-white border-slate-200 text-slate-700'}`}>
             <span className="block text-xl font-extrabold leading-none">{counts[q.id] ?? 0}</span>
             <span className={`block text-[10px] font-bold mt-1 leading-tight ${queue === q.id ? 'text-blue-100' : 'text-slate-500'}`}>{t(q.label)}</span>
           </button>
@@ -229,6 +235,15 @@ export default function CivicScreen({ onToast, onNavigateToMap }) {
                 <button type="button" onClick={() => setCivic('pending', t('civic.toastReopened'))} disabled={!!busy} className="h-11 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold disabled:opacity-50">{t('civic.reopen')}</button>
               )}
             </div>
+            {['verified', 'approved'].includes(selected.status) && (
+              <div className="bg-slate-50 rounded-xl px-3 py-2 flex items-center gap-2 text-xs">
+                <span className="flex-1 min-w-0 text-slate-700">
+                  <span className="block font-bold">{t(`city.${selected.cityUpload?.status || 'not'}`)}</span>
+                  {selected.cityUpload && <span className="block break-words">{[selected.cityUpload.at && fmtDate(selected.cityUpload.at), selected.cityUpload.reference, selected.cityUpload.error, selected.cityUpload.status === 'waiting' && selected.cityUpload.nextAt && t('city.next', { time: fmtDate(selected.cityUpload.nextAt) })].filter(Boolean).join(' • ')}</span>}
+                </span>
+                {selected.cityUpload?.status !== 'sent' && <button type="button" onClick={sendCity} disabled={!!busy} className="h-9 px-3 shrink-0 rounded-xl bg-[#1A73E8] text-white font-bold disabled:opacity-50">{t('city.send')}</button>}
+              </div>
+            )}
             <div className="flex gap-2 text-xs font-bold">
               <button type="button" className="flex-1 h-9 rounded-xl bg-slate-100 text-slate-700" onClick={() => onNavigateToMap && onNavigateToMap(selected)}>{t('civic.viewMap')}</button>
               <button type="button" className="flex-1 h-9 rounded-xl bg-slate-100 text-slate-700" onClick={() => window.open(api.getReportPdfUrl(key(selected)), '_blank')}>{t('civic.pdf')}</button>

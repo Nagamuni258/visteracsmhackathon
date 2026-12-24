@@ -254,6 +254,22 @@ export const api = {
   flagComment: (id, block = false) => send('POST', `/comments/${id}/flag`, { deviceId: getDeviceId(), block }),
   reviewComment: (id, action) => send('PATCH', `/comments/${id}`, { action }),
 
+  // Official places to complain; the last list is kept for when the server is slow to answer
+  getComplaintChannels: async () => {
+    const KEY = 'roadbump_channels';
+    try {
+      const out = await send('GET', '/complaint-channels');
+      if (!out.success) throw new Error(out.message);
+      try { localStorage.setItem(KEY, JSON.stringify(out.channels)); } catch { /* storage full */ }
+      return out.channels;
+    } catch (e) {
+      const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (saved) return saved;
+      throw e;
+    }
+  },
+  sendToCity: id => send('POST', `/pins/${encodeURIComponent(id)}/city-upload`),
+
   getPin: async (id) => {
     const out = await send('GET', `/pins/${encodeURIComponent(id)}`);
     return out.success ? out.data : null;

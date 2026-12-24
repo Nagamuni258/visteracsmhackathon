@@ -6,7 +6,8 @@ const compression = require('compression');
 const { writeReportPdf, reportPdfBuffer } = require('./services/reportPdf');
 const { MongoClient, ObjectId } = require('mongodb');
 const cron = require('node-cron');
-const { uploadPDFToGovernment } = require('./services/governmentUploadService');
+const cityApi = require('./services/governmentUploadService');
+const complaintChannels = require('./complaint-channels.json');
 const { uploadReportToGoogleSheets, removeLocalSheetsRecord, loadLocalSheetsRecords, getGoogleAppsScriptTemplate } = require('./services/googleSheetsService');
 const { comments, cleanText, authorOf } = require('./services/comments');
 require('dotenv').config();
@@ -390,6 +391,7 @@ async function connectToMongo() {
     await hazardsCollection.createIndex({ createdAt: -1 });
     await hazardsCollection.createIndex({ deleteKeyHash: 1 });
     await hazardsCollection.createIndex({ 'merges.keyHash': 1 });
+    await hazardsCollection.createIndex({ 'cityUpload.nextAt': 1 }, { sparse: true });
     await hazardsCollection.createIndex({ photoHash: 1 });
     // Start cron job for auto-expiring unverified pins after 7 days
     startExpirationCron();
@@ -536,6 +538,8 @@ function startExpirationCron() {
   expirationCronStarted = true;
   expireStalePins();
   cron.schedule('0 * * * *', expireStalePins); // hourly
+  cron.schedule('*/10 * * * *', retryCityUploads);
+  retryCityUploads().catch(e => console.error('❌ City upload', e));
   console.log('⏰ Expiration job scheduled (hourly)');
 }
 
@@ -670,7 +674,7 @@ async function publicDoc(_id) {
   return toPinDoc(doc);
 }
 
-function publicPin(pin, { includePhoto = false } = {}) {
+function publicPin(pin, { includePhoto = false, admin = false } = {}) {
   if (!pin) return null;
   const { voters, flaggers, reporterId, approvedBy, civicUpdatedBy, photoHash, deleteKeyHash, creator, merges, photoBy, noteBy, rechecks, ...rest } = pin;
   const stored = rest.hasPhoto === true || (typeof rest.photoUrl === 'string' && rest.photoUrl.length > 0);
@@ -679,6 +683,11 @@ function publicPin(pin, { includePhoto = false } = {}) {
   // Sent by older app versions from a phone standing still: a direction that means nothing
   if (!(rest.speed >= 8)) rest.heading = null;
   if (!includePhoto) delete rest.photoUrl;
+  // Everybody may know that it was sent; what went wrong is for admins
+  if (rest.cityUpload && !admin) {
+    if (rest.cityUpload.status === 'sent') rest.cityUpload = { status: 'sent', at: rest.cityUpload.at };
+    else delete rest.cityUpload;
+  }
   return { ...rest, hasPhoto };
 }
 
@@ -736,7 +745,7 @@ app.get('/api/pins', async (req, res) => {
         .sort((x, y) => new Date(y.createdAt) - new Date(x.createdAt))
         .slice(0, limit);
     }
-    const pinsOut = results.map(p => publicPin(p));
+    const pinsOut = results.map(p => publicPin(p, { admin: isAdminRequest(req) }));
     res.json({ success: true, count: pinsOut.length, data: pinsOut });
   } catch (error) {
     sendError(res, error);
@@ -1085,18 +1094,63 @@ app.post('/api/pins', reportLimit, otpAuth.requireUserIfEnabled, async (req, res
 // 3. ADMIN APPROVAL LOOP
 // ==========================================
 
-// Optional: once the city approves a hazard, send its PDF to the municipal API
-async function sendToMunicipality(id) {
-  if (process.env.GOVERNMENT_API_AUTO_UPLOAD_ENABLED !== 'true' || !process.env.GOVERNMENT_API_URL || !process.env.GOVERNMENT_API_KEY) return;
-  try {
-    const pin = toPinDoc(await findHazardDoc(id));
-    const out = await uploadPDFToGovernment(await reportPdfBuffer(pin), reportMetadata(pin), {
-      enabled: true, apiUrl: process.env.GOVERNMENT_API_URL, apiKey: process.env.GOVERNMENT_API_KEY
-    });
-    if (!out.success) console.warn(`⚠️ Municipal upload failed for ${id}:`, out.reason || out.error);
-  } catch (err) {
-    console.warn(`⚠️ Municipal upload failed for ${id}:`, err.message);
+// An approved hazard goes to the road department's API, when one is set up. The state is kept
+// with the hazard (cityUpload), so a restart or a sleeping server loses nothing.
+const CITY_RETRY_MIN = [10, 60, 6 * 60, 24 * 60, 48 * 60]; // waits after each failed try
+const CITY_LOCK_MIN = 5;                                    // longer than one try can take
+const inMinutes = m => new Date(Date.now() + m * 60000).toISOString();
+
+async function setCityUpload(id, cityUpload, expectedNextAt) {
+  if (hazardsCollection) {
+    const filter = { _id: new ObjectId(String(id)), ...(expectedNextAt === undefined ? {} : { 'cityUpload.nextAt': expectedNextAt }) };
+    if (!(await hazardsCollection.updateOne(filter, { $set: { cityUpload } })).matchedCount) return null;
+    return publicDoc(filter._id);
   }
+  const pin = pins.find(p => p.id === id);
+  if (!pin || (expectedNextAt !== undefined && pin.cityUpload?.nextAt !== expectedNextAt)) return null;
+  return Object.assign(pin, { cityUpload });
+}
+
+// One try. Two servers, or a click during a retry, cannot send the same report twice at once.
+async function sendToCity(id) {
+  const before = (await findHazardDoc(id, NO_PHOTO))?.cityUpload;
+  if (!before || before.status !== 'waiting' || !cityApi.isConfigured()) return null;
+  if (before.nextAt > new Date().toISOString()) return null; // not due, or somebody else is sending it
+  const nextAt = inMinutes(CITY_LOCK_MIN);
+  if (!await setCityUpload(id, { ...before, nextAt, sending: true }, before.nextAt)) return null;
+  const pin = toPinDoc(await findHazardDoc(id));
+  let out;
+  try {
+    out = await cityApi.uploadReport(await reportPdfBuffer(pin), reportMetadata(pin));
+  } catch (e) {
+    out = { ok: false, retry: false, error: `Report could not be made: ${e.message}` };
+  }
+  const tries = (before.tries || 0) + 1, at = new Date().toISOString(), again = !out.ok && out.retry && tries <= CITY_RETRY_MIN.length;
+  if (!out.ok) console.warn(`⚠️ City upload ${id}, try ${tries}: ${out.error}`);
+  const updated = await setCityUpload(id, out.ok
+    ? { status: 'sent', at, tries, reference: out.reference }
+    : { status: again ? 'waiting' : 'failed', at, tries, error: out.error, ...(again ? { nextAt: inMinutes(CITY_RETRY_MIN[tries - 1]) } : {}) });
+  if (updated) broadcastEvent('hazard_status_changed', { pin: updated });
+  return updated;
+}
+
+// Approving starts the first try; { force } sends a failed one again
+async function queueForCity(id, force = false) {
+  if (!cityApi.isConfigured()) return null;
+  const now = (await findHazardDoc(id, NO_PHOTO))?.cityUpload;
+  if (now && (now.status === 'sent' || (now.status === 'waiting' && !force))) return null;
+  if (now?.sending && now.nextAt > new Date().toISOString()) return null;
+  await setCityUpload(id, { status: 'waiting', tries: 0, nextAt: new Date().toISOString() });
+  return sendToCity(id);
+}
+
+async function retryCityUploads() {
+  if (!cityApi.isConfigured()) return;
+  const now = new Date().toISOString();
+  const due = hazardsCollection
+    ? (await hazardsCollection.find({ 'cityUpload.status': 'waiting', 'cityUpload.nextAt': { $lte: now } }, { projection: { _id: 1 } }).limit(20).toArray()).map(d => String(d._id))
+    : pins.filter(p => p.cityUpload?.status === 'waiting' && p.cityUpload.nextAt <= now).map(p => p.id);
+  for (const id of due) await sendToCity(id).catch(e => console.error('❌ City upload', e));
 }
 
 // What leaves for outside services: never who reported it
@@ -1168,12 +1222,35 @@ app.patch('/api/pins/:id/approve', otpAuth.requireAdmin, async (req, res) => {
 
     // ⚡ Real-Time Multi-Device Broadcast
     broadcastEvent('hazard_approved', { pin: updatedPin });
-    sendToMunicipality(id);
+    queueForCity(id).catch(e => console.error('❌ City upload', e));
 
     res.json({ success: true, message: 'Pin approved and broadcasted', data: publicPin(updatedPin) });
   } catch (error) {
     sendError(res, error);
   }
+});
+
+// POST /api/pins/:id/city-upload - Admin sends an approved hazard (again)
+app.post('/api/pins/:id/city-upload', otpAuth.requireAdmin, async (req, res) => {
+  try {
+    if (!cityApi.isConfigured()) return res.status(409).json({ success: false, code: 'not_configured', message: 'No road department is connected. Set GOVERNMENT_API_URL and GOVERNMENT_API_KEY on the server.' });
+    const doc = await findHazardDoc(req.params.id, NO_PHOTO);
+    if (!doc) return res.status(404).json({ success: false, message: 'Pin not found' });
+    if (!VERIFIED_STATES.includes(doc.status)) return res.status(409).json({ success: false, message: 'Approve the hazard first' });
+    const id = String(doc._id || doc.id);
+    await queueForCity(id, true);
+    const now = hazardsCollection ? await publicDoc(doc._id) : doc;
+    res.json({ success: true, data: publicPin(now, { admin: true }) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// GET /api/complaint-channels - Where people can file a road complaint themselves. Kept here,
+// not in the app, so a changed address needs no app update.
+app.get('/api/complaint-channels', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=3600');
+  res.json({ success: true, ...complaintChannels });
 });
 
 // ==========================================
@@ -1804,6 +1881,8 @@ module.exports = {
   app,
   expireStalePins,
   _testing: {
+    retryCityUploads,
+    makeCityUploadDue(id) { const p = pins.find(x => x.id === id); if (p?.cityUpload) p.cityUpload.nextAt = new Date(0).toISOString(); },
     distanceMeters,
     headingDiff,
     // In-memory only: backdate a pin to test fading
