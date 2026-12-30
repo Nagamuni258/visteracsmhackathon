@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useBack } from '../utils/back';
 import { api } from '../api';
 import { pinStore } from '../services/pinStore';
 import Comments from '../components/Comments';
@@ -45,6 +46,7 @@ export default function CivicScreen({ onToast, onNavigateToMap }) {
   const [loading, setLoading] = useState(true);
   const [queue, setQueue] = useState('review');
   const [selectedId, setSelectedId] = useState(null);
+  useBack(!!selectedId, () => setSelectedId(null));
   const [busy, setBusy] = useState(null);
   const [note, setNote] = useState('');
   const [ai, setAi] = useState({});

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useBack } from '../utils/back';
 import { api } from '../api';
 import { checkPermissions, requestPermissions, openAppSettings, isNative } from '../utils/nativeBridge';
 import { t } from '../i18n';
@@ -44,6 +45,7 @@ export default function Onboarding({ onDone }) {
   const [step, setStep] = useState(0);
   const [perms, setPerms] = useState({ location: 'prompt', camera: 'prompt', notifications: 'prompt' });
   const [agreed, setAgreed] = useState(false);
+  useBack(step > 0, () => setStep(step - 1));
 
   const refresh = () => checkPermissions().then(setPerms);
   useEffect(() => {

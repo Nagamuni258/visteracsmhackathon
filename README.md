@@ -14,13 +14,14 @@
 
 <sub>The real app with sample hazards. Map © OpenStreetMap contributors.</sub>
 
-> **Status:** version 1.5.1, not on Google Play yet. Bump detection has been trained and measured on simulated drives only; it still has to prove itself on real roads.
+> **Status:** version 1.6.0, not on Google Play yet. Bump detection has been trained and measured on simulated drives only; it still has to prove itself on real roads.
 
 ## What it does
 
 **Warns while you drive**
 - Voice, sound and vibration 50 to 200 m ahead, earlier the faster you go. Only for hazards on your side and in front of you.
 - At night the phone's light blinks too.
+- Light and dark look: switch it on the HUD, or let it follow the phone.
 - Also with the screen off or in another app, if you turn on background detection.
 - Keeps working from a saved list without internet, and says "Possible pothole" until a second person confirms an automatic report.
 
@@ -97,7 +98,7 @@ npm run dev          # app on http://localhost:3000
 
 Sign-in codes are printed by the server while no SMS service is set up. All settings are described in [`backend/.env.example`](backend/.env.example).
 
-**Android app:** every push to `main` builds an APK; see the *Artifacts* of a [CI run](https://github.com/Nagamuni258/visteracsmhackathon/actions/workflows/ci.yml) (needs a GitHub login). Building it yourself is described in [PLAYSTORE_READINESS.md](PLAYSTORE_READINESS.md#build-commands).
+**Android app:** [download the newest APK](https://github.com/Nagamuni258/visteracsmhackathon/releases/latest) and open it on your phone. For work in progress, every push to `main` builds an APK; see the *Artifacts* of a [CI run](https://github.com/Nagamuni258/visteracsmhackathon/actions/workflows/ci.yml) (needs a GitHub login). Building it yourself is described in [PLAYSTORE_READINESS.md](PLAYSTORE_READINESS.md#build-commands).
 
 ## Tests
 

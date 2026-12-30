@@ -8,6 +8,8 @@ import { isOwnEvent } from './utils/ownEvent';
 import { isMyReport, watchedIds } from './utils/myReports';
 import { distanceMeters, formatDistance } from './utils/geo';
 import { setErrorScreen } from './utils/errorReporter';
+import { useBack, openTab } from './utils/back';
+import { theme } from './utils/theme';
 import { t } from './i18n';
 import HudScreen from './screens/HudScreen';
 import { Icon, useService, typeName, hazardName, TYPE_ICON } from './components/ui';
@@ -41,7 +43,9 @@ function ConnectionBadge() {
 }
 
 export default function App() {
-  const [tab, setTab] = useState('hud');
+  const [visited, setVisited] = useState(['hud']); // the open tab is the last one
+  const tab = visited[visited.length - 1];
+  const setTab = useCallback(next => setVisited(v => openTab(v, next)), []);
   const [toast, setToast] = useState(null);
   const [settings, setSettings] = useState(() => { const s = loadSettings(); applySettings(s); return s; });
   const [sheet, setSheet] = useState(null); // 'settings' | 'login' | 'quick'
@@ -62,8 +66,11 @@ export default function App() {
     setToast(message);
     toastTimer.current = setTimeout(() => setToast(null), 3500);
   }, []);
-  const openMap = useCallback(pin => { if (pin) setFocusedPin({ ...pin }); setTab('map'); }, []);
+  const openMap = useCallback(pin => { if (pin) setFocusedPin({ ...pin }); setTab('map'); }, [setTab]);
   const closeSheet = useCallback(() => setSheet(null), []);
+  useBack(visited.length > 1, () => setVisited(v => v.slice(0, -1)), true);
+  useBack(!!old && !peer, () => stillThere.close());
+  useBack(!!peer, () => setPeer(null));
 
   // Services start after the introduction, so permissions are explained before they are asked
   useEffect(() => {
@@ -162,6 +169,7 @@ export default function App() {
     updateSettings({ ...settings, nightLight: !settings.nightLight });
     showToast(t(settings.nightLight ? 'toast.flashOff' : 'toast.flashOn'));
   };
+  const toggleTheme = () => updateSettings({ ...settings, theme: theme.state.dark ? 'light' : 'dark' });
   const answerOld = async vote => {
     stillThere.close();
     try {
@@ -210,7 +218,7 @@ export default function App() {
 
       <main key={settings.lang} className="flex-1 w-full max-w-lg mx-auto">
         <Suspense fallback={null}>
-          {tab === 'hud' && <HudScreen onToast={showToast} onNavigateMap={openMap} onQuickReport={() => setSheet('quick')} />}
+          {tab === 'hud' && <HudScreen onToast={showToast} onNavigateMap={openMap} onQuickReport={() => setSheet('quick')} onToggleTheme={toggleTheme} />}
           {tab === 'map' && <MapScreen onToast={showToast} focusedPin={focusedPin} onReport={() => setTab('report')} />}
           {tab === 'report' && <ReportScreen onToast={showToast} onViewOnMap={openMap} />}
           {tab === 'sensor' && <SensorScreen onToast={showToast} settings={settings} onSettingsChange={updateSettings} />}

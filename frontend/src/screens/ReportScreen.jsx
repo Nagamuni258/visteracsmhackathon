@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useBack } from '../utils/back';
 import { api } from '../api';
 import { requestPermissions, openAppSettings } from '../utils/nativeBridge';
 import { location } from '../services/location';
@@ -53,6 +54,9 @@ export default function ReportScreen({ onToast, onViewOnMap }) {
     streamRef.current = null;
     setCameraOn(false);
   };
+
+  useBack(cameraOn, stopCamera);
+  useBack(!!photo && !result, () => { if (!submitting) setPhoto(null); });
 
   const startCamera = async () => {
     setCameraError(null);

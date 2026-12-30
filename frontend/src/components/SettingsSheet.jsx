@@ -5,8 +5,9 @@ import { isNative, openAppSettings, checkPermissions, requestPermissions, testNo
 import { resetOnboarding } from './onboardingState';
 import { getCacheStats, clearTileCache } from '../utils/tileCache';
 import { t, LANGUAGES } from '../i18n';
+import { useBack } from '../utils/back';
 
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.5.1';
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.6.0';
 function Row({ icon, title, subtitle, children, onClick, danger }) {
   const Tag = onClick ? 'button' : 'div';
   return (
@@ -41,6 +42,9 @@ export default function SettingsSheet({
   const [deleting, setDeleting] = useState(false);
   const [devTaps, setDevTaps] = useState(0);
   const [host, setHost] = useState(api.getBaseUrl());
+  useBack(true, onClose);
+  useBack(confirmLogs, () => { if (!deleting) setConfirmLogs(false); });
+  useBack(confirmDelete, () => { if (!deleting) setConfirmDelete(false); });
   const showDev = devTaps >= 7 || import.meta.env.DEV;
   const [tiles, setTiles] = useState(null);
   useEffect(() => { getCacheStats().then(setTiles); }, []);
@@ -140,6 +144,18 @@ export default function SettingsSheet({
                   onClick={() => update({ lang: l.id })}
                   className={`h-11 rounded-xl text-sm font-medium ${settings.lang === l.id ? 'bg-ink text-page' : 'bg-raised text-ink2'}`}>
                   {l.label}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section>
+            <h3 className="px-1 pb-2 text-sm font-medium text-muted">{t('theme.title')}</h3>
+            <div className="card p-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label={t('theme.title')}>
+              {['auto', 'light', 'dark'].map(id => (
+                <button key={id} type="button" role="radio" aria-checked={settings.theme === id} onClick={() => update({ theme: id })}
+                  className={`min-h-[44px] px-1 rounded-xl text-sm font-medium ${settings.theme === id ? 'bg-ink text-page' : 'bg-raised text-ink2'}`}>
+                  {t(`theme.${id}`)}
                 </button>
               ))}
             </div>

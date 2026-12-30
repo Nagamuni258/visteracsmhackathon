@@ -5,8 +5,16 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>RoadBump</title>
-    <meta name="theme-color" content="#F4F4F2" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#F4F4F2" />
+    <script>
+      // Before the first paint; src/utils/theme.js takes over from here
+      (function () {
+        var look;
+        try { look = (JSON.parse(localStorage.getItem('roadbump_settings')) || {}).theme; } catch (e) { /* unavailable */ }
+        var dark = look === 'dark' || (look !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      })();
+    </script>
   </head>
   <body class="bg-page text-ink font-sans min-h-screen">
     <div id="root"></div>

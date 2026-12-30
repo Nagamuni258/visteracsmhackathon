@@ -3,6 +3,7 @@ import { api } from '../api';
 import { location } from '../services/location';
 import { pinStore } from '../services/pinStore';
 import { t } from '../i18n';
+import { useBack } from '../utils/back';
 import { Icon, TYPES, TYPE_ICON } from './ui';
 
 const CLOSE_AFTER_S = 12;
@@ -13,6 +14,7 @@ export default function QuickReport({ onClose, onToast }) {
   const [at] = useState(location.state);
   const [left, setLeft] = useState(CLOSE_AFTER_S);
   const [busy, setBusy] = useState(false);
+  useBack(true, () => { if (!busy) onClose(); });
   const ready = at.fix && at.accuracy <= 50;
 
   useEffect(() => {

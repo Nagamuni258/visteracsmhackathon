@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { useBack } from '../utils/back';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { api, HYD_DEFAULT_COORDS } from '../api';
@@ -120,6 +121,12 @@ export default function MapScreen({ onReport, onToast, focusedPin }) {
   const markersRef = useRef(new Map());
 
   const setSelectedHazard = pin => { setSelectedId(pin ? pinKey(pin) : null); setConfirmFlag(false); };
+
+  useBack(listOpen, () => setListOpen(false));
+  useBack(!!selectedId, () => setSelectedHazard(null));
+  useBack(!!clickedCoords, () => setClickedCoords(null));
+  useBack(confirmFlag, () => setConfirmFlag(false));
+  useBack(!!confirmDeleteId, () => { if (!deleting) setConfirmDeleteId(null); });
 
   // Focus a pin handed over from another screen (HUD, report, civic)
   useEffect(() => {

@@ -1,6 +1,9 @@
 package com.roadbump.app;
 
 import android.os.Bundle;
+import android.webkit.WebView;
+
+import androidx.activity.OnBackPressedCallback;
 
 import com.getcapacitor.BridgeActivity;
 
@@ -16,6 +19,25 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PermissionsPlugin.class);
         registerPlugin(TorchPlugin.class);
         super.onCreate(savedInstanceState);
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                goBack();
+            }
+        });
+    }
+
+    /** The web app (src/utils/back.js) closes what is open or shows the previous screen. When
+     *  nothing is left, the app goes to the background instead of being closed. */
+    private void goBack() {
+        WebView web = getBridge() == null ? null : getBridge().getWebView();
+        if (web == null) {
+            moveTaskToBack(true);
+            return;
+        }
+        web.evaluateJavascript("!!(window.roadbumpBack && window.roadbumpBack())", handled -> {
+            if (!"true".equals(handled)) moveTaskToBack(true);
+        });
     }
 
     @Override

@@ -7,6 +7,7 @@ import { tripRecorder } from '../services/tripRecorder';
 import { distanceMeters, formatDistance, isUnconfirmed } from '../utils/geo';
 import { requestPermissions, openAppSettings } from '../utils/nativeBridge';
 import { SENSITIVITY } from '../utils/motion';
+import { theme } from '../utils/theme';
 import { t } from '../i18n';
 import { Icon, SeverityDot, useService, hazardName, TYPE_ICON } from '../components/ui';
 
@@ -213,18 +214,31 @@ function NearestList({ onNavigateMap }) {
   );
 }
 
-export default function HudScreen({ onNavigateMap, onToast, onQuickReport }) {
+function ThemeSwitch({ onToggle }) {
+  const { dark } = useService(theme);
+  return (
+    <button type="button" role="switch" aria-checked={dark} aria-label={t('theme.switch')} onClick={onToggle}
+      className="card shrink-0 w-16 flex flex-col items-center justify-center gap-1 text-xs text-ink2 active:bg-raised">
+      <Icon name={dark ? 'dark_mode' : 'light_mode'} className="text-ink" />{t(dark ? 'theme.dark' : 'theme.light')}
+    </button>
+  );
+}
+
+export default function HudScreen({ onNavigateMap, onToast, onQuickReport, onToggleTheme }) {
   return (
     <div className="flex flex-col w-full screen-top-safe screen-bottom-safe px-4 gap-3 max-w-md mx-auto">
       <GpsCard />
-      <button type="button" onClick={onQuickReport} className="card px-4 min-h-[60px] py-2 flex items-center gap-3 text-left active:bg-raised">
-        <Icon name="mobile_vibrate" className="text-ink2" />
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm font-medium">{t('quick.title')}</span>
-          <span className="block text-xs text-muted">{t('quick.hint')}</span>
-        </span>
-        <Icon name="chevron_right" className="text-muted" />
-      </button>
+      <div className="flex gap-2">
+        <button type="button" onClick={onQuickReport} className="card flex-1 min-w-0 px-4 min-h-[60px] py-2 flex items-center gap-3 text-left active:bg-raised">
+          <Icon name="mobile_vibrate" className="text-ink2" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium">{t('quick.title')}</span>
+            <span className="block text-xs text-muted">{t('quick.hint')}</span>
+          </span>
+          <Icon name="chevron_right" className="text-muted" />
+        </button>
+        <ThemeSwitch onToggle={onToggleTheme} />
+      </div>
       <RadarHeadline />
       <div className="flex items-center justify-between gap-2 px-1">
         <span className="text-xs text-muted">{t('hud.alertRange')}</span>

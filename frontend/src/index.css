@@ -5,7 +5,7 @@
 /* Colours as "r g b", so Tailwind can add transparency (tailwind.config.js names them).
    Neutral like asphalt; road-sign yellow is the only accent; red, amber and green mean severity. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --page: 244 244 242;
   --card: 255 255 255;
   --raised: 236 236 233;
@@ -22,23 +22,23 @@
   --warn: 146 84 0;
   --warn-soft: 251 239 217;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --page: 18 18 18;
-    --card: 28 28 28;
-    --raised: 42 42 41;
-    --line: 54 54 52;
-    --ink: 240 240 236;
-    --ink2: 190 190 184;
-    --muted: 152 152 146;
-    --accent: 250 192 10;
-    --good: 98 205 142;
-    --good-soft: 21 46 31;
-    --bad: 244 128 119;
-    --bad-soft: 58 27 25;
-    --warn: 240 172 80;
-    --warn-soft: 52 38 15;
-  }
+/* The look is chosen in utils/theme.js: the phone's, or the user's own choice */
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --page: 18 18 18;
+  --card: 28 28 28;
+  --raised: 42 42 41;
+  --line: 54 54 52;
+  --ink: 240 240 236;
+  --ink2: 190 190 184;
+  --muted: 152 152 146;
+  --accent: 250 192 10;
+  --good: 98 205 142;
+  --good-soft: 21 46 31;
+  --bad: 244 128 119;
+  --bad-soft: 58 27 25;
+  --warn: 240 172 80;
+  --warn-soft: 52 38 15;
 }
 
 /* Built by scripts/subset-icons.py from Material Symbols: 4 MB -> only the icons used */
@@ -108,11 +108,9 @@ body {
 .sign { background: #FFC700; color: #1A1600; border-radius: 16px; box-shadow: inset 0 0 0 4px #FFC700, inset 0 0 0 7px #1A1600; }
 .sign-btn { background: #1A1600; color: #FFC700; }
 .sign-open { background: rgb(var(--card)); color: rgb(var(--ink)); box-shadow: inset 0 0 0 3px #FFC700; }
-@media (prefers-color-scheme: dark) {
-  .sign, .sign-open { background: #1A1810; color: #FFCB1F; box-shadow: inset 0 0 0 3px #FFCB1F; }
-  .sign-open { box-shadow: inset 0 0 0 1px #FFCB1F; }
-  .sign-btn { background: #FFCB1F; color: #1A1600; }
-}
+[data-theme=dark] :is(.sign, .sign-open) { background: #1A1810; color: #FFCB1F; box-shadow: inset 0 0 0 3px #FFCB1F; }
+[data-theme=dark] .sign-open { box-shadow: inset 0 0 0 1px #FFCB1F; }
+[data-theme=dark] .sign-btn { background: #FFCB1F; color: #1A1600; }
 
 /* The signature of the app: a painted lane line. Its length shows the way left to the
    hazard; the same dashes draw the route of the movement log. */
@@ -123,9 +121,7 @@ body {
 :is(:lang(hi), :lang(te)) :is(.text-sm, .text-base, .text-lg, .text-2xl) { line-height: 1.5; }
 
 /* Map: images are made for daylight, so they are turned over at night */
-@media (prefers-color-scheme: dark) {
-  .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6); }
-}
+[data-theme=dark] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6); }
 .leaflet-container { background: rgb(var(--raised)); font: inherit; }
 
 /* A hazard on the map: a sign on its post */

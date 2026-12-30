@@ -1,9 +1,10 @@
 import { sensorEngine } from '../services/sensorEngine';
 import { SENSITIVITY } from '../utils/motion';
 import { setLanguage, detectLanguage } from '../i18n';
+import { applyTheme } from '../utils/theme';
 
 const KEY = 'roadbump_settings';
-const DEFAULTS = { voiceAlerts: true, notify: true, nightLight: true, speedGateKmH: 10, sensitivity: 'normal', background: false, quiet: '22-5', crashReports: true };
+const DEFAULTS = { theme: 'auto', voiceAlerts: true, notify: true, nightLight: true, speedGateKmH: 10, sensitivity: 'normal', background: false, quiet: '22-5', crashReports: true };
 
 export function loadSettings() {
   let saved = {};
@@ -26,4 +27,5 @@ export function applySettings(s) {
   const [quietStart, quietEnd] = quietRange(s);
   Object.assign(sensorEngine.config, { voiceAlerts: s.voiceAlerts, speedGateKmH: s.speedGateKmH, thresholdG: thresholdOf(s), quietStart, quietEnd });
   setLanguage(s.lang);
+  applyTheme(s.theme);
 }

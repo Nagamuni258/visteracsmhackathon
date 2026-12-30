@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { api } from '../api';
 import { t } from '../i18n';
+import { useBack } from '../utils/back';
 
 // Phone + OTP sign-in sheet. `required` hides the "continue as guest" option.
 export default function LoginSheet({ required = false, onClose, onSignedIn, onToast }) {
@@ -10,6 +11,9 @@ export default function LoginSheet({ required = false, onClose, onSignedIn, onTo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [devCode, setDevCode] = useState(null);
+  const changeNumber = () => { setStep('phone'); setCode(''); };
+  // Where signing in is required there is nothing behind this sheet
+  useBack(true, () => (step === 'code' ? changeNumber() : required ? false : onClose()));
 
   const sendCode = async () => {
     setBusy(true);
@@ -88,7 +92,7 @@ export default function LoginSheet({ required = false, onClose, onSignedIn, onTo
               className="btn btn-primary disabled:opacity-50">
               {t(busy ? 'login.checking' : 'login.verify')}
             </button>
-            <button type="button" className="h-11 text-sm text-ink2" onClick={() => { setStep('phone'); setCode(''); }}>
+            <button type="button" className="h-11 text-sm text-ink2" onClick={changeNumber}>
               {t('login.change')}
             </button>
           </form>

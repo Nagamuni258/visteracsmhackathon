@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useBack } from '../utils/back';
 import { api } from '../api';
 import { pinId } from '../services/pinStore';
 import { t } from '../i18n';
@@ -22,6 +23,8 @@ export default function Comments({ pin, onToast, admin = false }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState(null); // comment whose actions are shown
+  useBack(open && !admin, () => setOpen(false));
+  useBack(!!menu, () => setMenu(null));
 
   const load = useCallback(async () => {
     try {

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useBack } from '../utils/back';
 import { api } from '../api';
 import { pinId } from '../services/pinStore';
 import { distanceMeters } from '../utils/geo';
@@ -26,6 +27,7 @@ export default function FileComplaint({ pin, onClose, onToast }) {
   const [filed, setFiled] = useState(() => complaintFor(id));
   const [channel, setChannel] = useState(filed?.channel || null);
   const [number, setNumber] = useState(filed?.number || '');
+  useBack(true, onClose);
 
   useEffect(() => {
     let gone = false;
