@@ -8,13 +8,13 @@
   <a href="PLAYSTORE_READINESS.md">Release status</a>
 </p>
 
-| Warning ahead | Map | Votes and comments | Bump detection |
-|---|---|---|---|
-| ![Pothole in 173 m](docs/images/hud.png) | ![Map with hazards](docs/images/map.png) | ![A hazard with its comments](docs/images/comments.png) | ![Sensor screen naming a pothole](docs/images/sensor.png) |
+| Warning ahead | At night | Map | Votes and comments | Bump detection |
+|---|---|---|---|---|
+| ![Yellow road sign: pothole in 163 m](docs/images/hud.png) | ![The same warning in the dark look](docs/images/hud-night.png) | ![Map with hazard signs](docs/images/map.png) | ![A hazard with its comments](docs/images/comments.png) | ![Sensor screen naming a pothole](docs/images/sensor.png) |
 
 <sub>The real app with sample hazards. Map © OpenStreetMap contributors.</sub>
 
-> **Status:** version 1.5.0, not on Google Play yet. Bump detection has been trained and measured on simulated drives only; it still has to prove itself on real roads.
+> **Status:** version 1.5.1, not on Google Play yet. Bump detection has been trained and measured on simulated drives only; it still has to prove itself on real roads.
 
 ## What it does
 

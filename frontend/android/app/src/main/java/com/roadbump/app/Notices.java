@@ -17,7 +17,7 @@ final class Notices {
     static final String EXTRA_PIN = "pinId";
     private static final String WARNINGS = "roadbump_warnings", NEWS = "roadbump_news";
     private static final int WARNING_ID = 4202, TEST_ID = 4203;
-    private static final int COLOR = 0xFFF97316;
+    private static final int COLOR = 0xFFFFC700;
 
     private Notices() { }
 
