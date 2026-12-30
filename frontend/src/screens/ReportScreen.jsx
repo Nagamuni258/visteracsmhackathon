@@ -7,10 +7,10 @@ import { useService, TYPES, TYPE_ICON } from '../components/ui';
 import { t } from '../i18n';
 
 const SEVERITIES = [
-  { level: 1, label: 'Minor', color: '#10b981' },
-  { level: 2, label: 'Moderate', color: '#f59e0b' },
-  { level: 3, label: 'Severe', color: '#ef4444' },
-  { level: 4, label: 'Critical', color: '#7f1d1d' }
+  { level: 1, label: 'Minor', color: '#2E9E5B' },
+  { level: 2, label: 'Moderate', color: '#E08A00' },
+  { level: 3, label: 'Severe', color: '#DB3A2F' },
+  { level: 4, label: 'Critical', color: '#8F1414' }
 ];
 const MAX_ACCURACY_M = 50;
 const MAX_PHOTO_PX = 1024; // enough to judge a pothole, about 100 KB to send
@@ -145,11 +145,11 @@ export default function ReportScreen({ onToast, onViewOnMap }) {
   if (result) {
     return (
       <div className="screen-top-safe screen-bottom-safe px-4 max-w-md mx-auto flex flex-col items-center text-center gap-4 pt-10">
-        <span aria-hidden="true" className="material-symbols-outlined text-[64px] text-emerald-500">task_alt</span>
-        <h2 className="text-xl font-extrabold text-slate-900">
+        <span aria-hidden="true" className="material-symbols-outlined text-[56px] text-good">task_alt</span>
+        <h2 className="text-2xl font-semibold text-ink">
           {result.queued ? t('report.queued') : result.merged ? t('report.merged') : t('report.sent')}
         </h2>
-        <p className="text-sm text-slate-600">
+        <p className="text-sm text-ink2">
           {result.queued
             ? t('report.queuedBody')
             : result.merged
@@ -158,10 +158,10 @@ export default function ReportScreen({ onToast, onViewOnMap }) {
         </p>
         <div className="flex gap-2 w-full">
           {!result.queued && result.pin && (
-            <button type="button" className="flex-1 h-12 rounded-2xl bg-[#1A73E8] text-white font-bold"
+            <button type="button" className="flex-1 h-12 rounded-xl bg-accent text-on-accent font-semibold"
               onClick={() => onViewOnMap(result.pin)}>{t('report.viewMap')}</button>
           )}
-          <button type="button" className="flex-1 h-12 rounded-2xl bg-white border border-slate-200 font-bold text-slate-700" onClick={reset}>{t('report.another')}</button>
+          <button type="button" className="flex-1 h-12 rounded-xl bg-card border border-line font-semibold text-ink2" onClick={reset}>{t('report.another')}</button>
         </div>
       </div>
     );
@@ -169,22 +169,22 @@ export default function ReportScreen({ onToast, onViewOnMap }) {
 
   return (
     <div className="screen-top-safe screen-bottom-safe px-4 max-w-md mx-auto flex flex-col gap-4">
-      <h1 className="text-xl font-extrabold text-slate-900 pt-2">{t('report.title')}</h1>
+      <h1 className="text-2xl font-semibold text-ink pt-2">{t('report.title')}</h1>
 
       {/* 1. Photo */}
-      <section className="bg-white rounded-3xl p-3 flex flex-col gap-3 shadow-sm">
-        <div className="relative w-full aspect-[4/3] rounded-2xl overflow-hidden bg-slate-900 flex items-center justify-center">
+      <section className="card p-3 flex flex-col gap-3">
+        <div className="relative w-full aspect-[4/3] rounded-2xl overflow-hidden bg-raised flex items-center justify-center">
           {photo ? (
             <img src={photo} alt={t('report.photoAlt')} className="w-full h-full object-cover" />
           ) : cameraOn ? (
             <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
           ) : (
-            <div className="flex flex-col items-center gap-2 text-slate-300 px-6 text-center">
+            <div className="flex flex-col items-center gap-2 text-muted px-6 text-center">
               <span aria-hidden="true" className="material-symbols-outlined text-[48px]">photo_camera</span>
               <span className="text-sm">{t('report.photoHint')}</span>
-              {cameraError && <span className="text-xs text-amber-300">{t(cameraError)}</span>}
+              {cameraError && <span className="text-xs text-warn">{t(cameraError)}</span>}
               {cameraError === 'report.camDenied' && (
-                <button type="button" className="mt-1 h-9 px-3 rounded-xl bg-white text-slate-800 text-xs font-bold" onClick={openAppSettings}>{t('report.openSettings')}</button>
+                <button type="button" className="mt-1 h-11 px-3 rounded-xl bg-card text-ink text-xs font-medium" onClick={openAppSettings}>{t('report.openSettings')}</button>
               )}
             </div>
           )}
@@ -192,63 +192,62 @@ export default function ReportScreen({ onToast, onViewOnMap }) {
         <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={onFile} />
         <div className="flex gap-2">
           {photo ? (
-            <button type="button" className="flex-1 h-11 rounded-xl bg-slate-100 font-bold text-slate-700" onClick={() => { setPhoto(null); startCamera(); }}>{t('report.retake')}</button>
+            <button type="button" className="flex-1 h-11 rounded-xl bg-raised font-semibold text-ink2" onClick={() => { setPhoto(null); startCamera(); }}>{t('report.retake')}</button>
           ) : cameraOn ? (
-            <button type="button" className="flex-1 h-11 rounded-xl bg-[#EA4335] text-white font-bold flex items-center justify-center gap-1.5" onClick={capture}>
+            <button type="button" className="flex-1 h-11 rounded-xl bg-accent text-on-accent font-semibold flex items-center justify-center gap-1.5" onClick={capture}>
               <span aria-hidden="true" className="material-symbols-outlined text-[20px]">camera</span> {t('report.capture')}
             </button>
           ) : (
-            <button type="button" className="flex-1 h-11 rounded-xl bg-[#EA4335] text-white font-bold flex items-center justify-center gap-1.5" onClick={startCamera}>
+            <button type="button" className="flex-1 h-11 rounded-xl bg-accent text-on-accent font-semibold flex items-center justify-center gap-1.5" onClick={startCamera}>
               <span aria-hidden="true" className="material-symbols-outlined text-[20px]">photo_camera</span> {t('report.openCamera')}
             </button>
           )}
-          <button type="button" className="h-11 px-4 rounded-xl bg-slate-100 font-bold text-slate-700" onClick={() => { stopCamera(); fileRef.current && fileRef.current.click(); }}>
+          <button type="button" className="h-11 px-4 rounded-xl bg-raised font-semibold text-ink2" onClick={() => { stopCamera(); fileRef.current && fileRef.current.click(); }}>
             {t('report.choose')}
           </button>
         </div>
       </section>
 
       {/* 2. What and how bad */}
-      <section className="bg-white rounded-3xl p-4 flex flex-col gap-3 shadow-sm">
-        <h2 className="text-sm font-bold text-slate-700">{t('report.what')}</h2>
+      <section className="card p-4 flex flex-col gap-3">
+        <h2 className="text-base font-semibold">{t('report.what')}</h2>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t('report.what')}>
           {TYPES.map(id => (
             <button key={id} type="button" role="radio" aria-checked={type === id} onClick={() => setType(id)}
-              className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-0.5 text-xs font-bold ${type === id ? 'border-[#1A73E8] bg-blue-50 text-[#1A73E8]' : 'border-slate-200 text-slate-600'}`}>
-              <span aria-hidden="true" className="material-symbols-outlined text-[22px]">{TYPE_ICON[id]}</span>{t(`type.${id}`)}
+              className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-0.5 text-xs font-medium ${type === id ? 'border-ink bg-raised text-ink' : 'border-line text-ink2'}`}>
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">{TYPE_ICON[id]}</span>{t(`type.${id}`)}
             </button>
           ))}
         </div>
-        <h2 className="text-sm font-bold text-slate-700 pt-1">{t('report.howBad')}</h2>
+        <h2 className="text-base font-semibold pt-1">{t('report.howBad')}</h2>
         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('report.howBad')}>
           {SEVERITIES.map(s => (
             <button key={s.level} type="button" role="radio" aria-checked={severity === s.level} onClick={() => setSeverity(s.level)}
-              className={`rounded-2xl border px-3 py-2 text-left ${severity === s.level ? 'border-2' : 'border-slate-200'}`}
-              style={severity === s.level ? { borderColor: s.color, background: `${s.color}14` } : undefined}>
-              <span className="flex items-center gap-1.5 text-sm font-bold text-slate-800">
-                <span className="w-2.5 h-2.5 rounded-full" style={{ background: s.color }} />{t(`sev.${s.label}`)}
+              className={`rounded-2xl border px-3 py-2 text-left ${severity === s.level ? 'border-ink bg-raised' : 'border-line'}`}>
+              <span className="flex items-center gap-1.5 text-sm font-medium text-ink">
+                <span className="w-3 h-3 rounded-full" style={{ background: s.color }} />{t(`sev.${s.label}`)}
               </span>
-              <span className="block text-[11px] text-slate-500">{t(`sevhint.${s.level}`)}</span>
+              <span className="block text-xs text-muted">{t(`sevhint.${s.level}`)}</span>
             </button>
           ))}
         </div>
-        <label htmlFor="report-note" className="text-sm font-bold text-slate-700 pt-1">{t('report.note')} <span className="font-normal text-slate-500">{t('report.optional')}</span></label>
+        <label htmlFor="report-note" className="text-sm font-medium text-ink2 pt-1">{t('report.note')} <span className="font-normal text-muted">{t('report.optional')}</span></label>
         <textarea id="report-note" rows={2} maxLength={280} value={note} onChange={e => setNote(e.target.value)}
           placeholder={t('report.notePlaceholder')}
-          className="rounded-2xl border-slate-200 text-sm" />
+          className="field" />
       </section>
 
       {/* 3. Where */}
-      <section className="bg-white rounded-3xl p-4 flex items-center gap-3 shadow-sm">
-        <span aria-hidden="true" className={`material-symbols-outlined text-[26px] ${gpsOk ? 'text-emerald-500' : 'text-amber-500'}`}>{gpsOk ? 'location_on' : 'location_searching'}</span>
+      <section className="card p-4 flex items-center gap-3">
+        <span aria-hidden="true" className={`material-symbols-outlined text-[26px] ${gpsOk ? 'text-good' : 'text-warn'}`}>{gpsOk ? 'location_on' : 'location_searching'}</span>
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-bold text-slate-800">{gpsOk ? t('report.locked') : fix ? t('report.improving') : t('report.finding')}</p>
-          <p className="text-xs text-slate-500 font-mono truncate">
+          <p className="text-sm font-medium text-ink">{gpsOk ? t('report.locked') : fix ? t('report.improving') : t('report.finding')}</p>
+          <p className="text-xs text-muted truncate">
             {fix ? `${fix.lat.toFixed(5)}, ${fix.lng.toFixed(5)} • ±${fix.acc} m` : t(gps.denied ? 'gps.denied' : 'report.standNear')}
           </p>
         </div>
         {gps.denied && (
-          <button type="button" className="h-9 px-3 rounded-xl bg-[#1A73E8] text-white text-xs font-bold"
+          <button type="button" className="h-11 px-3 rounded-xl bg-accent text-on-accent text-xs font-medium"
             onClick={async () => { const p = await requestPermissions(['location']); if (p.location === 'granted') location.watch(); else openAppSettings(); }}>
             {t('gps.fix')}
           </button>
@@ -256,10 +255,10 @@ export default function ReportScreen({ onToast, onViewOnMap }) {
       </section>
 
       <button type="button" disabled={!canSubmit} onClick={submit}
-        className="h-14 rounded-2xl bg-[#1A73E8] text-white font-extrabold text-base disabled:bg-slate-300 disabled:text-slate-500">
+        className="h-14 rounded-xl bg-accent text-on-accent font-semibold text-base disabled:bg-raised disabled:text-muted">
         {submitting ? t('report.sending') : !photo ? t('report.needPhoto') : !gpsOk ? t('report.needGps') : t('report.send')}
       </button>
-      <p className="text-[11px] text-slate-500 text-center -mt-2">{t('report.public')}</p>
+      <p className="text-xs text-muted text-center -mt-2">{t('report.public')}</p>
     </div>
   );
 }

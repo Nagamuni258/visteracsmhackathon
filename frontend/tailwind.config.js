@@ -1,25 +1,20 @@
 import forms from '@tailwindcss/forms';
 import containerQueries from '@tailwindcss/container-queries';
 
+const colour = name => `rgb(var(--${name}) / <alpha-value>)`;
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{js,jsx}'],
   theme: {
     extend: {
+      // Telugu comes from the phone itself
       fontFamily: {
-        sans: ['Poppins', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'monospace'],
-        display: ['Poppins', 'sans-serif']
+        sans: ['"IBM Plex Sans"', '"IBM Plex Sans Devanagari"', '"Noto Sans Telugu"', 'sans-serif'],
+        sign: ['Overpass', '"IBM Plex Sans Devanagari"', '"Noto Sans Telugu"', 'sans-serif'] // drawn after highway signs
       },
-      colors: {
-        clay: {
-          bg: '#EEF2F7', surface: '#F6F9FD', card: '#FFFFFF', cardAlt: '#E8EFF7',
-          dark: '#243248', subtle: '#6B7E99', muted: '#718096', border: '#E2E8F0',
-          coral: '#FF6B6B', coralSoft: '#FFEAE9', amber: '#FF9F1C', amberSoft: '#FFF4E5',
-          teal: '#10B981', tealSoft: '#E6F9F3', blue: '#4D7CFE', blueSoft: '#EBF1FF',
-          purple: '#845EF7', purpleSoft: '#F2ECFE', accent: '#4F46E5'
-        }
-      }
+      colors: Object.fromEntries(['page', 'card', 'raised', 'line', 'ink', 'ink2', 'muted', 'accent', 'on-accent', 'good', 'good-soft', 'bad', 'bad-soft', 'warn', 'warn-soft'].map(n => [n, colour(n)])),
+      transitionTimingFunction: { DEFAULT: 'cubic-bezier(.22, 1, .36, 1)' }
     }
   },
   plugins: [forms, containerQueries]

@@ -11,7 +11,7 @@ function Dots({ step, total }) {
   return (
     <div className="flex gap-1.5 justify-center" aria-hidden="true">
       {Array.from({ length: total }, (_, i) => (
-        <span key={i} className={`h-1.5 rounded-full transition-all ${i === step ? 'w-6 bg-[#F97316]' : 'w-1.5 bg-slate-300'}`} />
+        <span key={i} className={`h-1.5 rounded-full transition-colors ${i === step ? 'w-6 bg-ink' : 'w-1.5 bg-muted/50'}`} />
       ))}
     </div>
   );
@@ -19,22 +19,22 @@ function Dots({ step, total }) {
 
 function PermissionCard({ icon, title, why, state, onAllow, optional }) {
   return (
-    <div className="bg-white rounded-2xl p-4 flex flex-col gap-3 text-left">
+    <div className="card p-4 flex flex-col gap-3 text-left">
       <div className="flex items-start gap-3">
-        <span aria-hidden="true" className="material-symbols-outlined text-[28px] text-[#F97316]">{icon}</span>
+        <span aria-hidden="true" className="material-symbols-outlined text-[28px] text-ink2">{icon}</span>
         <div className="flex-1">
-          <p className="text-sm font-bold text-slate-900">{title} {optional && <span className="font-normal text-slate-500">{t('onb.optional')}</span>}</p>
-          <p className="text-xs text-slate-600 mt-0.5">{why}</p>
+          <p className="text-sm font-medium text-ink">{title} {optional && <span className="font-normal text-muted">{t('onb.optional')}</span>}</p>
+          <p className="text-xs text-ink2 mt-0.5">{why}</p>
         </div>
       </div>
       {granted(state) ? (
-        <p className="text-sm font-bold text-emerald-600 flex items-center gap-1.5"><span aria-hidden="true" className="material-symbols-outlined text-[20px]">check_circle</span> {t('onb.allowed')}</p>
+        <p className="text-sm font-medium text-good flex items-center gap-1.5"><span aria-hidden="true" className="material-symbols-outlined text-[20px]">check_circle</span> {t('onb.allowed')}</p>
       ) : blocked(state) && isNative() ? (
-        <button type="button" onClick={openAppSettings} className="h-11 rounded-xl bg-slate-100 text-sm font-bold text-slate-700">
+        <button type="button" onClick={openAppSettings} className="h-11 rounded-xl bg-raised text-sm font-medium text-ink2">
           {t('onb.blocked')}
         </button>
       ) : (
-        <button type="button" onClick={onAllow} className="h-11 rounded-xl bg-[#1A73E8] text-white text-sm font-bold">{t('onb.allow')}</button>
+        <button type="button" onClick={onAllow} className="h-11 rounded-xl bg-accent text-on-accent text-sm font-medium">{t('onb.allow')}</button>
       )}
     </div>
   );
@@ -67,20 +67,18 @@ export default function Onboarding({ onDone }) {
     {
       body: (
         <>
-          <div className="w-24 h-24 rounded-[28px] mx-auto flex items-center justify-center shadow-lg" style={{ background: 'linear-gradient(45deg, #FBBF24, #F97316)' }}>
-            <span aria-hidden="true" className="material-symbols-outlined text-white text-[56px]">minor_crash</span>
-          </div>
-          <h1 className="text-2xl font-extrabold text-slate-900">{t('onb.welcome')}</h1>
-          <p className="text-sm text-slate-600">{t('onb.tagline')}</p>
-          <ul className="text-left flex flex-col gap-3 bg-white rounded-2xl p-4">
+          <div className="sign mx-auto w-28 h-28 flex items-center justify-center"><span aria-hidden="true" className="material-symbols-outlined text-[56px]">minor_crash</span></div>
+          <h1 className="text-2xl font-semibold text-ink">{t('onb.welcome')}</h1>
+          <p className="text-sm text-ink2">{t('onb.tagline')}</p>
+          <ul className="text-left flex flex-col gap-3 card p-4">
             {[
               ['notifications_active', t('onb.f1'), t('onb.f1d')],
               ['sensors', t('onb.f2'), t('onb.f2d')],
               ['groups', t('onb.f3'), t('onb.f3d')]
             ].map(([icon, t, d]) => (
               <li key={t} className="flex gap-3">
-                <span aria-hidden="true" className="material-symbols-outlined text-[#F97316]">{icon}</span>
-                <span><span className="block text-sm font-bold text-slate-800">{t}</span><span className="block text-xs text-slate-500">{d}</span></span>
+                <span aria-hidden="true" className="material-symbols-outlined text-ink2">{icon}</span>
+                <span><span className="block text-sm font-medium text-ink">{t}</span><span className="block text-xs text-muted">{d}</span></span>
               </li>
             ))}
           </ul>
@@ -91,8 +89,8 @@ export default function Onboarding({ onDone }) {
     {
       body: (
         <>
-          <h1 className="text-xl font-extrabold text-slate-900">{t('onb.perms')}</h1>
-          <p className="text-sm text-slate-600">{t('onb.permsIntro')}</p>
+          <h1 className="text-2xl font-semibold text-ink">{t('onb.perms')}</h1>
+          <p className="text-sm text-ink2">{t('onb.permsIntro')}</p>
           <PermissionCard icon="location_on" title={t('onb.location')}
             why={t('onb.locationWhy')}
             state={perms.location} onAllow={() => ask(['location'])} />
@@ -111,17 +109,17 @@ export default function Onboarding({ onDone }) {
     {
       body: (
         <>
-          <h1 className="text-xl font-extrabold text-slate-900">{t('onb.data')}</h1>
-          <div className="bg-white rounded-2xl p-4 text-left flex flex-col gap-2 text-sm text-slate-700">
-            <p>• {t('onb.d1')}</p>
-            <p>• {t('onb.d2')}</p>
-            <p>• {t('onb.d3')}</p>
-            <p>• {t('onb.d4')}</p>
-            {privacyUrl && <button type="button" onClick={() => window.open(privacyUrl, '_blank')} className="text-left text-[#1A73E8] font-semibold">{t('onb.readPolicy')}</button>}
+          <h1 className="text-2xl font-semibold text-ink">{t('onb.data')}</h1>
+          <div className="card p-4 text-left flex flex-col gap-2 text-sm text-ink2">
+            <p>{t('onb.d1')}</p>
+            <p>{t('onb.d2')}</p>
+            <p>{t('onb.d3')}</p>
+            <p>{t('onb.d4')}</p>
+            {privacyUrl && <button type="button" onClick={() => window.open(privacyUrl, '_blank')} className="text-left text-ink font-semibold">{t('onb.readPolicy')}</button>}
           </div>
-          <label className="flex items-start gap-3 text-left bg-white rounded-2xl p-4 cursor-pointer">
-            <input type="checkbox" checked={agreed} onChange={e => setAgreed(e.target.checked)} className="mt-0.5 w-5 h-5 rounded text-[#1A73E8]" />
-            <span className="text-sm text-slate-700">{t('onb.agree')}</span>
+          <label className="flex items-start gap-3 text-left card p-4 cursor-pointer">
+            <input type="checkbox" checked={agreed} onChange={e => setAgreed(e.target.checked)} className="mt-0.5 w-5 h-5 rounded bg-card border-muted text-ink" />
+            <span className="text-sm text-ink2">{t('onb.agree')}</span>
           </label>
         </>
       ),
@@ -134,7 +132,7 @@ export default function Onboarding({ onDone }) {
   const last = step === steps.length - 1;
 
   return (
-    <div className="fixed inset-0 z-[400] bg-[#EEF2F7]" role="dialog" aria-modal="true" aria-label="Welcome to RoadBump">
+    <div className="fixed inset-0 z-[400] bg-page" role="dialog" aria-modal="true" aria-label="Welcome to RoadBump">
       {/* Only the middle scrolls, so text never slides under the notch and the buttons stay visible */}
       <div className="h-full max-w-md mx-auto flex flex-col" style={{ paddingTop: 'var(--sat)', paddingBottom: 'calc(var(--sab) + 16px)' }}>
         <div key={step} className="flex-1 min-h-0 overflow-y-auto px-6">
@@ -143,11 +141,11 @@ export default function Onboarding({ onDone }) {
         <div className="flex flex-col gap-3 pt-4 px-6">
           <Dots step={step} total={steps.length} />
           <button type="button" disabled={s.disabled} onClick={() => (last ? finish() : setStep(step + 1))}
-            className="h-14 rounded-2xl bg-[#F97316] text-white font-extrabold text-base disabled:bg-slate-300 disabled:text-slate-500">
+            className="h-14 rounded-xl bg-accent text-on-accent font-semibold text-base disabled:bg-raised disabled:text-muted">
             {s.next}
           </button>
           {step > 0 && (
-            <button type="button" onClick={() => setStep(step - 1)} className="h-10 text-sm font-semibold text-slate-500">{t('onb.back')}</button>
+            <button type="button" onClick={() => setStep(step - 1)} className="h-11 text-sm font-medium text-muted">{t('onb.back')}</button>
           )}
         </div>
       </div>

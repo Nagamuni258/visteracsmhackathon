@@ -233,4 +233,8 @@ export const APP_STRINGS = {
   'city.toast.sent': ["Sent to the road department", "सड़क विभाग को भेजा गया", "రోడ్డు శాఖకు పంపబడింది"],
   'city.toast.waiting': ["Not accepted yet; it will be tried again", "अभी स्वीकार नहीं हुआ; फिर कोशिश होगी", "ఇంకా అంగీకరించలేదు; మళ్లీ ప్రయత్నిస్తుంది"],
   'city.toast.failed': ["Could not be sent", "भेजा नहीं जा सका", "పంపడం కుదరలేదు"],
+  'err.title': ["This screen stopped working", "यह स्क्रीन रुक गई", "ఈ స్క్రీన్ ఆగిపోయింది"],
+  'err.body': ["Your reports and settings are safe on the phone. Open the screen again, or restart the app.", "आपकी रिपोर्ट और सेटिंग्स फ़ोन पर सुरक्षित हैं। स्क्रीन फिर खोलें, या ऐप दोबारा शुरू करें।", "మీ రిపోర్ట్‌లు, సెట్టింగ్‌లు ఫోన్‌లో భద్రంగా ఉన్నాయి. స్క్రీన్‌ను మళ్లీ తెరవండి, లేదా యాప్‌ను తిరిగి ప్రారంభించండి."],
+  'err.again': ["Open the screen again", "स्क्रीन फिर खोलें", "స్క్రీన్ మళ్లీ తెరవండి"],
+  'err.restart': ["Restart the app", "ऐप दोबारा शुरू करें", "యాప్ తిరిగి ప్రారంభించండి"],
 };

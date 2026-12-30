@@ -15,8 +15,8 @@ const save = (rows) => { try { localStorage.setItem(KEY, JSON.stringify(rows.sli
 function Spark({ w }) {
   const pts = w.map((v, i) => `${(i / (w.length - 1)) * 100},${20 - Math.max(-2, Math.min(2, v)) * 9}`).join(' ');
   return (
-    <svg viewBox="0 0 100 40" className="w-24 h-10 shrink-0 rounded bg-slate-50" aria-hidden="true">
-      <polyline points={pts} fill="none" stroke="#1A73E8" strokeWidth="1.5" />
+    <svg viewBox="0 0 100 40" className="w-24 h-10 shrink-0 rounded bg-raised" aria-hidden="true">
+      <polyline points={pts} fill="none" stroke="currentColor" strokeWidth="1.5" />
     </svg>
   );
 }
@@ -64,19 +64,19 @@ export default function TrainingRecorder({ onToast }) {
   };
 
   return (
-    <section className="bg-white rounded-3xl shadow-sm p-4 flex flex-col gap-3">
+    <section className="card p-4 flex flex-col gap-3">
       <div>
-        <h2 className="text-sm font-bold text-slate-700">{t('train.title')}</h2>
-        <p className="text-[11px] text-slate-500">{t('train.hint')}</p>
+        <h2 className="text-base font-semibold">{t('train.title')}</h2>
+        <p className="text-xs text-muted">{t('train.hint')}</p>
       </div>
 
       {pending.length === 0 ? (
-        <p className="text-sm text-slate-500">{t('train.none')}</p>
+        <p className="text-sm text-muted">{t('train.none')}</p>
       ) : pending.map(cap => (
-        <div key={cap.id} className="flex flex-col gap-2 border border-slate-100 rounded-2xl p-3">
+        <div key={cap.id} className="flex flex-col gap-2 border border-line rounded-2xl p-3">
           <div className="flex items-center gap-3">
             <Spark w={cap.window} />
-            <div className="text-xs text-slate-600">
+            <div className="text-xs text-ink2">
               <p className="font-semibold">{new Date(cap.t).toLocaleTimeString()}{cap.speedKmh != null ? ` • ${cap.speedKmh} km/h` : ''}</p>
               {cap.predicted && <p>{t('train.modelSays', { type: t(`type.${cap.predicted}`) })}</p>}
             </div>
@@ -84,7 +84,7 @@ export default function TrainingRecorder({ onToast }) {
           <div className="grid grid-cols-2 gap-1.5">
             {LABELS.map(l => (
               <button key={l} type="button" onClick={() => label(cap, l)}
-                className="h-9 rounded-xl bg-slate-100 text-xs font-bold text-slate-700 active:scale-95">
+                className="h-11 rounded-xl bg-raised text-xs font-medium text-ink2 active:scale-[0.98]">
                 {t(`type.${l}`)}
               </button>
             ))}
@@ -92,14 +92,14 @@ export default function TrainingRecorder({ onToast }) {
         </div>
       ))}
 
-      <p className="text-xs text-slate-600">
+      <p className="text-xs text-ink2">
         {t('train.count', { n: labelled.length })}: {LABELS.map(l => `${t(`type.${l}`)} ${counts[l]}`).join(' • ')}
       </p>
       <div className="flex gap-2">
         <button type="button" disabled={!labelled.length} onClick={exportCsv}
-          className="flex-1 h-10 rounded-xl bg-[#1A73E8] text-white text-sm font-bold disabled:opacity-40">{t('train.export')}</button>
+          className="flex-1 h-11 rounded-xl bg-accent text-on-accent text-sm font-medium disabled:opacity-40">{t('train.export')}</button>
         <button type="button" disabled={!labelled.length} onClick={clearAll}
-          className="h-10 px-3 rounded-xl bg-slate-100 text-sm font-bold text-slate-700 disabled:opacity-40">{t('train.clear')}</button>
+          className="h-11 px-3 rounded-xl bg-raised text-sm font-medium text-ink2 disabled:opacity-40">{t('train.clear')}</button>
       </div>
     </section>
   );

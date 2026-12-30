@@ -54,36 +54,36 @@ export default function Comments({ pin, onToast, admin = false }) {
     if (text.trim() && await run(() => api.addComment(id, text.trim()))) setText('');
   };
 
-  const action = 'h-9 px-3 rounded-lg text-xs font-bold disabled:opacity-50';
+  const action = 'h-11 px-3 rounded-lg text-xs font-medium disabled:opacity-50';
   return (
-    <section className="flex flex-col gap-2 border-t border-slate-100 pt-2" aria-label={t('cm.title')}>
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="h-9 flex items-center gap-1.5 text-sm font-bold text-slate-800 whitespace-nowrap">
-        <Icon name="chat" className="text-[18px] text-[#1A73E8]" /> {t('cm.title')} ({list ? list.length : count})
-        <Icon name={open ? 'keyboard_arrow_up' : 'keyboard_arrow_down'} className="text-[20px] text-slate-500 ml-auto" />
+    <section className="flex flex-col gap-2 border-t border-line pt-2" aria-label={t('cm.title')}>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="h-11 flex items-center gap-1.5 text-sm font-medium text-ink whitespace-nowrap">
+        <Icon name="chat" className="text-[20px] text-ink" /> {t('cm.title')} ({list ? list.length : count})
+        <Icon name={open ? 'keyboard_arrow_up' : 'keyboard_arrow_down'} className="text-[20px] text-muted ml-auto" />
       </button>
       {open && (
         <>
           <ul className="flex flex-col gap-1.5 max-h-44 overflow-y-auto">
-            {list === null && <li className="text-xs text-slate-600">{failed ? t('cm.offline') : t('map.loading')}</li>}
-            {list && !list.length && <li className="text-xs text-slate-600">{t('cm.empty')}</li>}
+            {list === null && <li className="text-xs text-ink2">{failed ? t('cm.offline') : t('map.loading')}</li>}
+            {list && !list.length && <li className="text-xs text-ink2">{t('cm.empty')}</li>}
             {(list || []).map(c => (
-              <li key={c.id} className={`rounded-xl px-3 py-2 ${c.official ? 'bg-emerald-50' : c.mine ? 'bg-blue-50' : 'bg-slate-50'}`}>
-                <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-600">
-                  <span className={c.official ? 'text-emerald-700' : ''}>{c.official ? t('cm.city') : c.mine ? t('cm.you') : t('cm.driver')} • {when(c.createdAt)}</span>
-                  {admin && c.flags > 0 && <span className="text-red-700">{t('cm.flags', { n: c.flags })}{c.hidden ? ` • ${t('cm.hidden')}` : ''}</span>}
+              <li key={c.id} className={`rounded-xl px-3 py-2 ${c.official ? 'bg-good-soft' : c.mine ? 'bg-raised' : 'bg-raised'}`}>
+                <div className="flex items-center gap-2 text-xs font-medium text-ink2">
+                  <span className={c.official ? 'text-good' : ''}>{c.official ? t('cm.city') : c.mine ? t('cm.you') : t('cm.driver')} • {when(c.createdAt)}</span>
+                  {admin && c.flags > 0 && <span className="text-bad">{t('cm.flags', { n: c.flags })}{c.hidden ? ` • ${t('cm.hidden')}` : ''}</span>}
                   <button type="button" aria-label={t('cm.actions')} aria-expanded={menu === c.id} onClick={() => setMenu(menu === c.id ? null : c.id)}
-                    className="ml-auto -my-1 -mr-1.5 w-8 h-8 flex items-center justify-center text-slate-500"><Icon name="more_vert" className="text-[18px]" /></button>
+                    className="ml-auto -my-1 -mr-1.5 w-11 h-11 flex items-center justify-center text-muted"><Icon name="more_vert" className="text-[20px]" /></button>
                 </div>
-                <p className="text-sm text-slate-800 break-words select-text">{c.text}</p>
+                <p className="text-sm text-ink break-words select-text">{c.text}</p>
                 {menu === c.id && (
                   <div className="flex flex-wrap gap-1.5 pt-1.5">
-                    {c.mine && <button type="button" disabled={busy} className={`${action} bg-red-600 text-white`} onClick={() => run(() => api.deleteComment(c.id), 'cm.deleted')}>{t('cm.delete')}</button>}
-                    {admin && !c.mine && <button type="button" disabled={busy} className={`${action} bg-red-600 text-white`} onClick={() => run(() => api.reviewComment(c.id, 'remove'), 'cm.deleted')}>{t('cm.delete')}</button>}
-                    {admin && c.flags > 0 && <button type="button" disabled={busy} className={`${action} bg-white border border-slate-200 text-slate-700`} onClick={() => run(() => api.reviewComment(c.id, 'keep'), 'cm.kept')}>{t('cm.keep')}</button>}
+                    {c.mine && <button type="button" disabled={busy} className={`${action} bg-[#BE2020] text-white`} onClick={() => run(() => api.deleteComment(c.id), 'cm.deleted')}>{t('cm.delete')}</button>}
+                    {admin && !c.mine && <button type="button" disabled={busy} className={`${action} bg-[#BE2020] text-white`} onClick={() => run(() => api.reviewComment(c.id, 'remove'), 'cm.deleted')}>{t('cm.delete')}</button>}
+                    {admin && c.flags > 0 && <button type="button" disabled={busy} className={`${action} bg-card border border-line text-ink2`} onClick={() => run(() => api.reviewComment(c.id, 'keep'), 'cm.kept')}>{t('cm.keep')}</button>}
                     {!admin && !c.mine && (
                       <>
-                        <button type="button" disabled={busy} className={`${action} bg-red-600 text-white`} onClick={() => run(() => api.flagComment(c.id), 'flag.thanks')}>{t('cm.report')}</button>
-                        <button type="button" disabled={busy} className={`${action} bg-white border border-slate-200 text-slate-700`} onClick={() => run(() => api.flagComment(c.id, true), 'cm.blocked')}>{t('cm.block')}</button>
+                        <button type="button" disabled={busy} className={`${action} bg-[#BE2020] text-white`} onClick={() => run(() => api.flagComment(c.id), 'flag.thanks')}>{t('cm.report')}</button>
+                        <button type="button" disabled={busy} className={`${action} bg-card border border-line text-ink2`} onClick={() => run(() => api.flagComment(c.id, true), 'cm.blocked')}>{t('cm.block')}</button>
                       </>
                     )}
                   </div>
@@ -93,10 +93,10 @@ export default function Comments({ pin, onToast, admin = false }) {
           </ul>
           <form onSubmit={send} className="flex gap-2">
             <input value={text} onChange={e => setText(e.target.value)} maxLength={MAX} aria-label={t('cm.write')} placeholder={t('cm.write')} enterKeyHint="send"
-              className="flex-1 min-w-0 h-11 rounded-xl border-slate-200 text-sm" />
-            <button type="submit" disabled={busy || !text.trim()} aria-label={t('cm.send')} className="w-11 h-11 shrink-0 rounded-xl bg-[#1A73E8] text-white flex items-center justify-center disabled:opacity-40"><Icon name="send" className="text-[20px]" /></button>
+              className="flex-1 min-w-0 h-11 rounded-xl border-line text-sm" />
+            <button type="submit" disabled={busy || !text.trim()} aria-label={t('cm.send')} className="w-11 h-11 shrink-0 rounded-xl bg-accent text-on-accent flex items-center justify-center disabled:opacity-40"><Icon name="send" className="text-[20px]" /></button>
           </form>
-          <p className="text-[11px] text-slate-600">{t('cm.rules')}</p>
+          <p className="text-xs text-ink2">{t('cm.rules')}</p>
         </>
       )}
     </section>

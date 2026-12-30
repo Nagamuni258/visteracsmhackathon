@@ -51,45 +51,45 @@ export default function FileComplaint({ pin, onClose, onToast }) {
     onToast(t('fc.saved'));
   };
 
-  const link = 'h-11 px-3 rounded-xl text-sm font-bold flex items-center gap-1.5';
+  const link = 'h-11 px-3 rounded-xl text-sm font-medium flex items-center gap-1.5';
   return (
     <div className="fixed inset-0 z-[220] bg-black/40 flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby="fc-title" onClick={onClose}>
-      <div className="w-full max-w-md max-h-[88vh] overflow-y-auto bg-[#EEF2F7] rounded-t-3xl p-4 flex flex-col gap-3" style={{ paddingBottom: 'calc(var(--sab) + 16px)' }} onClick={e => e.stopPropagation()}>
+      <div className="w-full max-w-md max-h-[88vh] overflow-y-auto bg-page rounded-t-2xl p-4 flex flex-col gap-3" style={{ paddingBottom: 'calc(var(--sab) + 16px)' }} onClick={e => e.stopPropagation()}>
         <div className="flex items-start gap-2">
           <div className="flex-1 min-w-0">
-            <h2 id="fc-title" className="text-lg font-extrabold text-slate-900">{t('fc.title')}</h2>
-            <p className="text-xs text-slate-600">{t('fc.intro')}</p>
+            <h2 id="fc-title" className="text-lg font-semibold text-ink">{t('fc.title')}</h2>
+            <p className="text-xs text-ink2">{t('fc.intro')}</p>
           </div>
-          <button type="button" aria-label={t('a11y.close')} onClick={onClose} className="w-9 h-9 shrink-0 rounded-full bg-white flex items-center justify-center text-slate-500"><Icon name="close" className="text-[20px]" /></button>
+          <button type="button" aria-label={t('a11y.close')} onClick={onClose} className="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center text-ink2"><Icon name="close" className="text-[20px]" /></button>
         </div>
 
-        <div className="bg-white rounded-2xl p-3 flex flex-col gap-2">
-          <p className="text-xs text-slate-700 whitespace-pre-line break-words max-h-28 overflow-y-auto select-text">{complaintText(pin)}</p>
-          <button type="button" onClick={copy} className="self-start h-9 text-sm font-bold text-[#1A73E8] flex items-center gap-1"><Icon name="content_copy" className="text-[18px]" /> {t('fc.copy')}</button>
+        <div className="card p-3 flex flex-col gap-2">
+          <p className="text-xs text-ink2 whitespace-pre-line break-words max-h-28 overflow-y-auto select-text">{complaintText(pin)}</p>
+          <button type="button" onClick={copy} className="self-start h-11 text-sm font-medium text-ink flex items-center gap-1"><Icon name="content_copy" className="text-[20px]" /> {t('fc.copy')}</button>
         </div>
 
-        {!channels && <p className="text-sm text-slate-600 bg-white rounded-2xl p-3">{failed ? t('fc.offline') : t('map.loading')}</p>}
+        {!channels && <p className="text-sm text-ink2 card p-3">{failed ? t('fc.offline') : t('map.loading')}</p>}
         {(channels || []).map(c => (
-          <section key={c.id} className="bg-white rounded-2xl p-3 flex flex-col gap-2">
-            <h3 className="text-sm font-extrabold text-slate-900">{c.name[lang]}</h3>
-            <p className="text-xs text-slate-600">{c.note[lang]}</p>
+          <section key={c.id} className="card p-3 flex flex-col gap-2">
+            <h3 className="text-sm font-medium text-ink">{c.name[lang]}</h3>
+            <p className="text-xs text-ink2">{c.note[lang]}</p>
             <div className="flex flex-wrap gap-2">
-              {c.web && <a href={c.web} target="_blank" rel="noreferrer" onClick={() => used(c)} className={`${link} bg-[#1A73E8] text-white`}><Icon name="open_in_new" className="text-[18px]" /> {t('fc.web')}</a>}
-              {c.app && <a href={c.app.url} target="_blank" rel="noreferrer" onClick={() => used(c)} className={`${link} ${c.web ? 'bg-slate-100 text-slate-700' : 'bg-[#1A73E8] text-white'}`}><Icon name="mobile" className="text-[18px]" /> {c.app.name}</a>}
-              {c.phone && <a href={`tel:${c.phone}`} onClick={() => setChannel(c.id)} className={`${link} bg-slate-100 text-slate-700`}><Icon name="call" className="text-[18px]" /> {c.phone}</a>}
+              {c.web && <a href={c.web} target="_blank" rel="noreferrer" onClick={() => used(c)} className={`${link} bg-accent text-on-accent`}><Icon name="open_in_new" className="text-[20px]" /> {t('fc.web')}</a>}
+              {c.app && <a href={c.app.url} target="_blank" rel="noreferrer" onClick={() => used(c)} className={`${link} ${c.web ? 'bg-raised text-ink2' : 'bg-accent text-on-accent'}`}><Icon name="mobile" className="text-[20px]" /> {c.app.name}</a>}
+              {c.phone && <a href={`tel:${c.phone}`} onClick={() => setChannel(c.id)} className={`${link} bg-raised text-ink2`}><Icon name="call" className="text-[20px]" /> {c.phone}</a>}
             </div>
           </section>
         ))}
 
-        <form onSubmit={save} className="bg-white rounded-2xl p-3 flex flex-col gap-2">
-          <label htmlFor="fc-number" className="text-sm font-extrabold text-slate-900">{t('fc.number')}</label>
-          <p className="text-xs text-slate-600">{filed ? t('fc.filed', { date: new Date(filed.at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) }) : t('fc.numberHint')}</p>
+        <form onSubmit={save} className="card p-3 flex flex-col gap-2">
+          <label htmlFor="fc-number" className="text-sm font-medium text-ink">{t('fc.number')}</label>
+          <p className="text-xs text-ink2">{filed ? t('fc.filed', { date: new Date(filed.at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) }) : t('fc.numberHint')}</p>
           <div className="flex gap-2">
-            <input id="fc-number" value={number} onChange={e => setNumber(e.target.value)} maxLength={40} autoComplete="off" className="flex-1 min-w-0 h-11 rounded-xl border-slate-200 text-sm" />
-            <button type="submit" disabled={!number.trim() || number.trim() === filed?.number} className="h-11 px-4 rounded-xl bg-[#1A73E8] text-white text-sm font-bold disabled:opacity-40">{t('fc.save')}</button>
+            <input id="fc-number" value={number} onChange={e => setNumber(e.target.value)} maxLength={40} autoComplete="off" className="flex-1 min-w-0 h-11 rounded-xl border-line text-sm" />
+            <button type="submit" disabled={!number.trim() || number.trim() === filed?.number} className="h-11 px-4 rounded-xl bg-accent text-on-accent text-sm font-medium disabled:opacity-40">{t('fc.save')}</button>
           </div>
         </form>
-        <p className="text-[11px] text-slate-600">{t('fc.independent')}</p>
+        <p className="text-xs text-ink2">{t('fc.independent')}</p>
       </div>
     </div>
   );

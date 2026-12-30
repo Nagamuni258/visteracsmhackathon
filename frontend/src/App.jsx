@@ -10,7 +10,7 @@ import { distanceMeters, formatDistance } from './utils/geo';
 import { setErrorScreen } from './utils/errorReporter';
 import { t } from './i18n';
 import HudScreen from './screens/HudScreen';
-import { Icon, useService, typeName, hazardName } from './components/ui';
+import { Icon, useService, typeName, hazardName, TYPE_ICON } from './components/ui';
 import { stillThere } from './services/stillThere';
 import { needsOnboarding } from './components/onboardingState';
 import { loadSettings, saveSettings, applySettings } from './components/settingsStore';
@@ -36,8 +36,8 @@ const setGuest = on => { try { if (on) localStorage.setItem('roadbump_guest', '1
 
 function ConnectionBadge() {
   const { online, loaded, updatedAt } = useService(pinStore);
-  const [dot, text] = !online ? ['bg-amber-500', updatedAt ? t('conn.saved') : t('conn.connecting')] : loaded ? ['bg-emerald-500', t('conn.live')] : ['bg-slate-400', t('conn.connecting')];
-  return <span className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600"><span className={`w-2 h-2 rounded-full shrink-0 ${dot}`} /><span className="truncate">{text}</span></span>;
+  const [dot, text] = !online ? ['bg-warn', updatedAt ? t('conn.saved') : t('conn.connecting')] : loaded ? ['bg-good', t('conn.live')] : ['bg-muted', t('conn.connecting')];
+  return <span className="flex items-center gap-1.5 text-xs text-muted"><span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dot}`} /><span className="truncate">{text}</span></span>;
 }
 
 export default function App() {
@@ -186,33 +186,25 @@ export default function App() {
   if (onboarding) return <Suspense fallback={null}><Onboarding onDone={() => setOnboarding(false)} /></Suspense>;
 
   return (
-    <div className="flex flex-col min-h-screen bg-[#EEF2F7] text-[#243248] antialiased select-none">
-      <header className="fixed top-0 w-full z-50 bg-[#EEF2F7] header-safe pb-1 shadow-[0_4px_16px_rgba(160,175,195,0.25)] border-b border-white/60">
-        <div className="h-16 px-3 flex items-center justify-between gap-2 max-w-lg mx-auto">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <div className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border border-white" style={{ background: 'linear-gradient(45deg, #FBBF24, #F97316)' }}>
-              <Icon name="minor_crash" className="text-white text-[24px]" />
-            </div>
-            <div className="min-w-0 flex flex-col gap-1">
-              <span className="text-[17px] font-extrabold tracking-tight text-[#1E293B] leading-none whitespace-nowrap">RoadBump</span>
-              <ConnectionBadge key={settings.lang} />
-            </div>
+    <div className="flex flex-col min-h-screen bg-page text-ink antialiased select-none">
+      <header className="fixed top-0 w-full z-50 bg-page header-safe border-b border-line">
+        <div className="h-14 pl-4 pr-2 flex items-center gap-1 max-w-lg mx-auto">
+          <span className="w-8 h-8 rounded-lg bg-accent text-on-accent flex items-center justify-center shrink-0"><Icon name="minor_crash" /></span>
+          <div className="min-w-0 flex-1 pl-2">
+            <span className="block text-base font-semibold leading-5 whitespace-nowrap">RoadBump</span>
+            <ConnectionBadge key={settings.lang} />
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button type="button" onClick={toggleNightFlash} aria-label={t('settings.nightFlash')} aria-pressed={settings.nightLight}
-              className={`w-12 h-12 flex items-center justify-center rounded-2xl clay-pill active:scale-95 transition-transform ${settings.nightLight ? 'bg-amber-400 text-amber-950' : 'bg-[#EEF2F7] text-slate-600'}`}>
-              <Icon name={settings.nightLight ? 'flash_on' : 'flash_off'} className="text-[20px]" />
-            </button>
-            <button type="button" onClick={() => setSheet(user ? 'settings' : 'login')} aria-label={user ? user.phoneMasked : t('settings.signIn')}
-              className={`w-12 h-12 rounded-2xl clay-pill flex flex-col items-center justify-center active:scale-95 transition-transform ${user ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700'}`}>
-              <Icon name={user ? 'verified_user' : 'login'} className="text-[16px] leading-none" />
-              <span className="text-[10px] font-extrabold leading-none mt-0.5">{t(user ? 'header.me' : 'header.login')}</span>
-            </button>
-            <button type="button" onClick={() => setSheet('settings')} aria-label={t('settings.title')}
-              className="w-12 h-12 rounded-2xl bg-[#2563EB] clay-pill flex items-center justify-center text-white active:scale-95 transition-transform">
-              <Icon name="settings" className="text-[20px]" />
-            </button>
-          </div>
+          <button type="button" onClick={toggleNightFlash} aria-label={t('settings.nightFlash')} aria-pressed={settings.nightLight}
+            className={`w-11 h-11 flex items-center justify-center rounded-xl transition-colors ${settings.nightLight ? 'bg-raised text-ink' : 'text-muted'}`}>
+            <Icon name={settings.nightLight ? 'flash_on' : 'flash_off'} />
+          </button>
+          <button type="button" onClick={() => setSheet(user ? 'settings' : 'login')} aria-label={user ? user.phoneMasked : t('settings.signIn')}
+            className="h-11 px-3 rounded-xl text-sm font-medium text-ink2 flex items-center gap-1.5">
+            {user && <Icon name="verified_user" className="text-good" />}{t(user ? 'header.me' : 'header.login')}
+          </button>
+          <button type="button" onClick={() => setSheet('settings')} aria-label={t('settings.title')} className="w-11 h-11 rounded-xl flex items-center justify-center text-ink2">
+            <Icon name="settings" />
+          </button>
         </div>
       </header>
 
@@ -227,50 +219,47 @@ export default function App() {
       </main>
 
       {peer && (
-        <div role="alert" className="fixed below-header-safe left-4 right-4 z-50 max-w-md mx-auto rounded-3xl p-4 bg-[#C2410C] text-white shadow-xl border-2 border-white flex flex-col gap-3">
+        <div role="alert" className="rise sign fixed below-header-safe left-4 right-4 z-50 max-w-md mx-auto p-4 flex flex-col gap-3">
           <div className="flex items-center gap-3">
-            <Icon name="crisis_alert" className="text-[28px]" />
+            <Icon name={TYPE_ICON[peer.pin.type] || 'warning'} className="text-[32px]" />
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-bold text-orange-100">{t('peer.title', { d: formatDistance(peer.distance) })}</p>
-              <p className="text-base font-extrabold">{hazardName(peer.pin)}{peer.pin.severity ? ` • ${t(`sev.${peer.pin.severity}`)}` : ''}</p>
+              <p className="text-sm">{t('peer.title', { d: formatDistance(peer.distance) })}</p>
+              <p className="text-lg font-semibold">{hazardName(peer.pin)}{peer.pin.severity ? `, ${t(`sev.${peer.pin.severity}`)}` : ''}</p>
             </div>
           </div>
-          <div className="flex gap-2">
-            <button type="button" onClick={() => { openMap(peer.pin); setPeer(null); }} className="flex-1 h-11 rounded-2xl bg-white text-[#C2410C] font-extrabold text-sm">{t('hud.viewMap')}</button>
-            <button type="button" onClick={() => setPeer(null)} className="h-11 px-4 rounded-2xl bg-white/20 font-bold text-sm">{t('peer.dismiss')}</button>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => { openMap(peer.pin); setPeer(null); }} className="btn sign-btn">{t('hud.viewMap')}</button>
+            <button type="button" onClick={() => setPeer(null)} className="btn">{t('peer.dismiss')}</button>
           </div>
         </div>
       )}
       {old && !peer && (
-        <div role="alertdialog" aria-labelledby="old-title" className="fixed below-header-safe left-4 right-4 z-50 max-w-md mx-auto rounded-3xl p-4 bg-white shadow-xl border border-slate-200 flex flex-col gap-3">
+        <div role="alertdialog" aria-labelledby="old-title" className="rise card fixed below-header-safe left-4 right-4 z-50 max-w-md mx-auto p-4 flex flex-col gap-3">
           <div className="flex items-start gap-2">
             <div className="flex-1 min-w-0">
-              <p id="old-title" className="text-base font-extrabold text-slate-900">{t('stale.ask', { type: typeName(old.type).toLowerCase() })}</p>
-              <p className="text-xs text-slate-600">{t('stale.why')}</p>
+              <p id="old-title" className="text-base font-semibold text-ink">{t('stale.ask', { type: typeName(old.type).toLowerCase() })}</p>
+              <p className="text-xs text-ink2">{t('stale.why')}</p>
             </div>
-            <button type="button" aria-label={t('a11y.close')} onClick={() => stillThere.close()} className="w-9 h-9 shrink-0 flex items-center justify-center text-slate-500"><Icon name="close" className="text-[20px]" /></button>
+            <button type="button" aria-label={t('a11y.close')} onClick={() => stillThere.close()} className="w-11 h-11 shrink-0 flex items-center justify-center text-muted"><Icon name="close" className="text-[20px]" /></button>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => answerOld('confirm')} className="h-12 rounded-2xl bg-[#1A73E8] text-white font-extrabold text-sm">{t('map.stillThere')}</button>
-            <button type="button" onClick={() => answerOld('reject')} className="h-12 rounded-2xl bg-slate-100 text-slate-700 font-extrabold text-sm">{t('map.notThere')}</button>
+            <button type="button" onClick={() => answerOld('confirm')} className="btn btn-primary">{t('map.stillThere')}</button>
+            <button type="button" onClick={() => answerOld('reject')} className="btn btn-quiet">{t('map.notThere')}</button>
           </div>
         </div>
       )}
-      {flashing && <div aria-hidden="true" className="fixed inset-0 z-[250] pointer-events-none bg-amber-300 animate-[rbflash_0.5s_steps(2)_infinite]" />}
+      {flashing && <div aria-hidden="true" className="fixed inset-0 z-[250] pointer-events-none bg-[#FFC700] animate-[rbflash_0.5s_steps(2)_infinite]" />}
       {toast && (
-        <div role="status" aria-live="polite" className="fixed below-header-safe left-4 right-4 z-[320] max-w-sm mx-auto rounded-2xl p-3.5 bg-white flex items-center gap-3 shadow-xl border border-slate-100">
-          <span className="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0"><Icon name="info" className="text-[18px]" /></span>
-          <span className="text-xs font-bold text-slate-800 leading-tight">{toast}</span>
-        </div>
+        <div role="status" aria-live="polite" className="rise fixed below-header-safe left-4 right-4 z-[320] max-w-sm mx-auto rounded-xl px-4 py-3 bg-[#171715] text-[#F0F0EC] border border-[#3A3A38] text-sm font-medium">{toast.replace(/^⚠️ /, '')}</div>
       )}
 
-      <nav aria-label="Main" className="fixed bottom-0 w-full z-50 pb-safe bg-[#EEF2F7] shadow-[0_-8px_24px_rgba(160,175,195,0.35)] border-t border-white/70">
-        <div className="flex items-center justify-around h-16 px-2 max-w-lg mx-auto">
+      <nav aria-label="Main" className="fixed bottom-0 w-full z-50 pb-safe bg-page border-t border-line">
+        <div className="flex items-stretch h-16 px-2 max-w-lg mx-auto">
           {TABS.filter(([id]) => id !== 'civic' || isAdmin).map(([id, icon]) => (
             <button key={id} type="button" onClick={() => setTab(id)} aria-current={tab === id ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-1 min-w-[58px] h-12 rounded-2xl active:scale-95 transition-transform ${tab === id ? 'clay-pill text-[#C2410C] font-extrabold' : 'text-slate-600 font-bold'}`}>
-              <Icon name={icon} className="text-[22px]" />
-              <span className="text-[10px] tracking-tight">{t(`nav.${id}`)}</span>
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 text-xs ${tab === id ? 'text-ink font-semibold' : 'text-muted'}`}>
+              <span className={`h-7 w-14 rounded-lg flex items-center justify-center transition-colors ${tab === id ? 'bg-accent text-on-accent' : ''}`}><Icon name={icon} /></span>
+              <span className="truncate max-w-full">{t(`nav.${id}`)}</span>
             </button>
           ))}
         </div>

@@ -2,10 +2,43 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Colours as "r g b", so Tailwind can add transparency (tailwind.config.js names them).
+   Neutral like asphalt; road-sign yellow is the only accent; red, amber and green mean severity. */
 :root {
-  --clay-bg: #EEF2F7;
-  --font-sans: 'Poppins', sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  color-scheme: light dark;
+  --page: 244 244 242;
+  --card: 255 255 255;
+  --raised: 236 236 233;
+  --line: 222 222 217;
+  --ink: 23 23 21;
+  --ink2: 74 74 70;
+  --muted: 101 101 96;
+  --accent: 255 199 0;
+  --on-accent: 26 22 0;
+  --good: 21 118 57;
+  --good-soft: 228 243 233;
+  --bad: 190 32 32;
+  --bad-soft: 251 233 231;
+  --warn: 146 84 0;
+  --warn-soft: 251 239 217;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: 18 18 18;
+    --card: 28 28 28;
+    --raised: 42 42 41;
+    --line: 54 54 52;
+    --ink: 240 240 236;
+    --ink2: 190 190 184;
+    --muted: 152 152 146;
+    --accent: 250 192 10;
+    --good: 98 205 142;
+    --good-soft: 21 46 31;
+    --bad: 244 128 119;
+    --bad-soft: 58 27 25;
+    --warn: 240 172 80;
+    --warn-soft: 52 38 15;
+  }
 }
 
 /* Built by scripts/subset-icons.py from Material Symbols: 4 MB -> only the icons used */
@@ -14,11 +47,12 @@
   src: url('./assets/icons.woff2') format('woff2');
   font-display: block;
 }
+@layer base {
 .material-symbols-outlined {
   font-family: 'RoadBump Icons';
   font-weight: 400;
   font-style: normal;
-  font-size: 24px;
+  font-size: 20px;
   line-height: 1;
   letter-spacing: normal;
   text-transform: none;
@@ -28,370 +62,85 @@
   font-feature-settings: 'liga';
   -webkit-font-smoothing: antialiased;
 }
+}
 
 body {
-  font-family: 'Poppins', sans-serif;
-  background-color: #EEF2F7;
-  color: #2D3748;
+  background-color: rgb(var(--page));
+  color: rgb(var(--ink));
+  font-variant-numeric: tabular-nums;
   overscroll-behavior: none;
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
 }
 
+/* Notch, status bar and gesture bar */
 :root {
   --sat: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
   --sab: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
   --sal: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
   --sar: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
 }
-/* Notch / status-bar / gesture-bar aware spacing */
 .pb-safe { padding-bottom: max(var(--sab), 8px); }
-.pt-safe { padding-top: var(--sat); }
-.header-safe { padding-top: calc(var(--sat) + 0.625rem); padding-left: var(--sal); padding-right: var(--sar); }
-.screen-top-safe { padding-top: calc(var(--sat) + 5rem); }
-.screen-top-safe-map { padding-top: calc(var(--sat) + 4rem); }
-.screen-bottom-safe { padding-bottom: calc(var(--sab) + 7rem); }
-.below-header-safe { top: calc(var(--sat) + 5rem); }
+.header-safe { padding-top: var(--sat); padding-left: var(--sal); padding-right: var(--sar); }
+.screen-top-safe { padding-top: calc(var(--sat) + 72px); }
+.screen-bottom-safe { padding-bottom: calc(var(--sab) + 96px); }
+.below-header-safe { top: calc(var(--sat) + 64px); }
 ::-webkit-scrollbar { display: none; }
 
-/* Tactile Claymorphism Standard Utilities */
+@layer base {
+  input:not([type=checkbox]):not([type=radio]), textarea, select { background-color: rgb(var(--card)); color: rgb(var(--ink)); border-color: rgb(var(--line)); }
+  input::placeholder, textarea::placeholder { color: rgb(var(--muted)); }
+  input:focus, textarea:focus, select:focus { border-color: rgb(var(--ink)) !important; --tw-ring-color: rgb(var(--ink)) !important; }
+  [type=checkbox] { color: rgb(var(--ink)); }
+}
+
 @layer components {
-.clay-card {
-  background: #EEF2F7;
-  border-radius: 1.75rem;
-  box-shadow: 8px 8px 18px rgba(160, 175, 195, 0.45),
-              -8px -8px 18px rgba(255, 255, 255, 0.95),
-              inset 2px 2px 4px rgba(255, 255, 255, 0.8),
-              inset -2px -2px 4px rgba(160, 175, 195, 0.18);
-  border: 1px solid rgba(255, 255, 255, 0.7);
+  .card { @apply bg-card border border-line rounded-2xl; }
+  .btn { @apply h-12 px-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-40; }
+  .btn-primary { @apply bg-accent text-on-accent; }
+  .btn-quiet { @apply bg-raised text-ink; }
+  .btn-danger { @apply bg-[#BE2020] text-white; }
+  .field { @apply rounded-xl border-line bg-card text-ink text-sm placeholder:text-muted; }
 }
 
-.clay-card-white {
-  background: #FFFFFF;
-  border-radius: 1.75rem;
-  box-shadow: 10px 14px 28px rgba(166, 180, 200, 0.45),
-              -8px -8px 20px rgba(255, 255, 255, 0.9),
-              inset 2px 2px 3px rgba(255, 255, 255, 0.8),
-              inset -2px -2px 4px rgba(200, 212, 228, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.8);
+/* The one loud thing: a hazard warning, painted like a road sign. At night the plate is dark
+   and only the paint is yellow, so it does not dazzle. */
+.sign { background: #FFC700; color: #1A1600; border-radius: 16px; box-shadow: inset 0 0 0 4px #FFC700, inset 0 0 0 7px #1A1600; }
+.sign-btn { background: #1A1600; color: #FFC700; }
+.sign-open { background: rgb(var(--card)); color: rgb(var(--ink)); box-shadow: inset 0 0 0 3px #FFC700; }
+@media (prefers-color-scheme: dark) {
+  .sign, .sign-open { background: #1A1810; color: #FFCB1F; box-shadow: inset 0 0 0 3px #FFCB1F; }
+  .sign-open { box-shadow: inset 0 0 0 1px #FFCB1F; }
+  .sign-btn { background: #FFCB1F; color: #1A1600; }
 }
 
-.clay-card-sm {
-  background: #F4F7FB;
-  border-radius: 1.25rem;
-  box-shadow: 5px 5px 12px rgba(160, 175, 195, 0.35),
-              -5px -5px 12px rgba(255, 255, 255, 0.9),
-              inset 2px 2px 4px rgba(255, 255, 255, 0.7),
-              inset -2px -2px 4px rgba(160, 175, 195, 0.12);
-}
+/* The signature of the app: a painted lane line. Its length shows the way left to the
+   hazard; the same dashes draw the route of the movement log. */
+.lane { height: 6px; background: repeating-linear-gradient(90deg, currentColor 0 24px, transparent 24px 40px); }
 
-.clay-subcard {
-  background: #F4F7FC;
-  box-shadow: inset 4px 4px 8px rgba(188, 202, 222, 0.4),
-              inset -4px -4px 8px rgba(255, 255, 255, 0.8),
-              0 2px 4px rgba(0, 0, 0, 0.02);
-}
+/* Hindi and Telugu letters reach higher and lower than Latin ones */
+:is(:lang(hi), :lang(te)) .text-xs { line-height: 1.55; }
+:is(:lang(hi), :lang(te)) :is(.text-sm, .text-base, .text-lg, .text-2xl) { line-height: 1.5; }
 
-.clay-surface {
-  background: #F6F9FD;
-  box-shadow: 10px 12px 24px -2px rgba(160, 178, 204, 0.45),
-              -8px -8px 20px 0px rgba(255, 255, 255, 0.95),
-              inset 1.5px 1.5px 3px rgba(255, 255, 255, 0.9),
-              inset -2px -2px 5px rgba(175, 193, 219, 0.25);
-  border: 1px solid rgba(255, 255, 255, 0.7);
+/* Map: images are made for daylight, so they are turned over at night */
+@media (prefers-color-scheme: dark) {
+  .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6); }
 }
+.leaflet-container { background: rgb(var(--raised)); font: inherit; }
 
-.clay-surface-sunken {
-  background: #E8EEF6;
-  box-shadow: inset 4px 4px 8px rgba(162, 180, 204, 0.45),
-              inset -4px -4px 8px rgba(255, 255, 255, 0.85);
-}
+/* A hazard on the map: a sign on its post */
+.hm { font-family: 'IBM Plex Sans', 'IBM Plex Sans Devanagari', 'Noto Sans Telugu', sans-serif; display: flex; flex-direction: column; align-items: center; transform: translate(-50%, -100%); }
+.hm-label { display: flex; align-items: center; gap: 4px; max-width: 132px; margin-bottom: 4px; padding: 0 6px; border-radius: 6px; border: 1px solid rgb(var(--line)); background: rgb(var(--card)); color: rgb(var(--ink)); font-size: 12px; line-height: 18px; font-weight: 500; white-space: nowrap; overflow: hidden; }
+.hm-label .material-symbols-outlined { font-size: 14px; }
+.hm-plate { width: 32px; height: 32px; border-radius: 8px; border: 2px solid #fff; color: #fff; display: flex; align-items: center; justify-content: center; }
+.hm-post { width: 3px; height: 10px; background: #55554F; }
+.hm-selected .hm-label { background: rgb(var(--ink)); color: rgb(var(--page)); }
+.hm-selected .hm-plate { border-color: #171715; box-shadow: 0 0 0 2px #FFC700; }
 
-.clay-surface-floating {
-  background: rgba(246, 249, 253, 0.90);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 14px 28px rgba(155, 175, 201, 0.35),
-              0 -2px 10px rgba(255, 255, 255, 0.9),
-              inset 1px 1px 2px rgba(255, 255, 255, 0.8),
-              inset -1px -1px 3px rgba(170, 188, 214, 0.2);
-}
-
-.clay-inset {
-  background: #E2E8F0;
-  border-radius: 1.25rem;
-  box-shadow: inset 4px 4px 8px rgba(160, 175, 195, 0.5),
-              inset -4px -4px 8px rgba(255, 255, 255, 0.95);
-}
-
-.clay-inset-input {
-  background: #EDF2F8;
-  box-shadow: inset 3px 3px 6px rgba(185, 198, 215, 0.5),
-              inset -3px -3px 6px rgba(255, 255, 255, 0.95);
-  border: 1px solid rgba(220, 230, 242, 0.6);
-}
-
-.clay-pill {
-  box-shadow: 4px 4px 10px rgba(160, 175, 195, 0.35),
-              -4px -4px 10px rgba(255, 255, 255, 0.9),
-              inset 1px 1px 3px rgba(255, 255, 255, 0.8),
-              inset -1px -1px 3px rgba(160, 175, 195, 0.2);
-}
-
-.clay-badge {
-  box-shadow: 3px 4px 8px rgba(175, 189, 208, 0.35),
-              -3px -3px 6px rgba(255, 255, 255, 0.9),
-              inset 1px 1px 2px rgba(255, 255, 255, 0.6);
-}
-
-.clay-pin {
-  box-shadow: 4px 6px 14px rgba(0,0,0,0.18), inset 2px 2px 3px rgba(255, 255, 255, 0.8);
-}
-
-/* Clay Button Styles */
-.clay-btn-neutral {
-  background: #EDF2F8;
-  box-shadow: 5px 6px 14px rgba(160, 178, 204, 0.4),
-              -4px -4px 10px rgba(255, 255, 255, 0.9),
-              inset 1.5px 1.5px 3px rgba(255, 255, 255, 0.8),
-              inset -1.5px -1.5px 3px rgba(160, 178, 204, 0.2);
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-.clay-btn-neutral:active {
-  transform: scale(0.97);
-  box-shadow: inset 3px 3px 6px rgba(160, 178, 204, 0.45),
-              inset -2px -2px 4px rgba(255, 255, 255, 0.7);
-}
-
-.clay-button-primary,
-.clay-btn-coral,
-.clay-pill-coral {
-  background: linear-gradient(135deg, #FF6F61 0%, #EE5253 100%);
-  color: #FFFFFF;
-  box-shadow: 6px 6px 16px rgba(238, 82, 83, 0.38),
-              -4px -4px 12px rgba(255, 255, 255, 0.9),
-              inset 2px 2px 5px rgba(255, 255, 255, 0.4),
-              inset -2px -2px 5px rgba(0, 0, 0, 0.18);
-  transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-.clay-button-primary:active,
-.clay-btn-coral:active {
-  transform: scale(0.97);
-  box-shadow: inset 3px 3px 6px rgba(0, 0, 0, 0.25),
-              inset -2px -2px 5px rgba(255, 255, 255, 0.2);
-}
-
-.clay-btn-primary {
-  background: linear-gradient(135deg, #FF9944 0%, #F26419 100%);
-  color: #FFFFFF;
-  box-shadow: 6px 8px 16px rgba(242, 100, 25, 0.38),
-              -4px -4px 10px rgba(255, 255, 255, 0.8),
-              inset 0 2px 3px rgba(255, 255, 255, 0.5);
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-.clay-btn-primary:active {
-  box-shadow: inset 4px 4px 8px #c24608, inset -2px -2px 5px rgba(255, 255, 255, 0.3);
-  transform: scale(0.97);
-}
-
-.clay-shutter {
-  background: linear-gradient(145deg, #FFA959, #EA580C);
-  border-radius: 9999px;
-  box-shadow: 8px 10px 20px rgba(234, 88, 12, 0.42),
-              -6px -6px 14px #ffffff,
-              inset 0 3px 4px rgba(255, 255, 255, 0.6);
-  border: 3px solid #FFF2EB;
-  transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-.clay-shutter:active {
-  box-shadow: inset 5px 5px 10px #b73e04, inset -3px -3px 6px rgba(255, 255, 255, 0.3);
-  transform: scale(0.93);
-}
-
-.clay-btn-confirm {
-  background: linear-gradient(145deg, #4ade80, #22c55e);
-  box-shadow: 6px 6px 14px #bbf7d0, -5px -5px 12px #ffffff, inset 2px 2px 3px rgba(255,255,255,0.7), inset -2px -2px 4px rgba(21, 128, 61, 0.4);
-  border: 1px solid rgba(255,255,255,0.7);
-  color: white;
-}
-
-.clay-btn-reject {
-  background: linear-gradient(145deg, #f87171, #ef4444);
-  box-shadow: 6px 6px 14px #fecaca, -5px -5px 12px #ffffff, inset 2px 2px 3px rgba(255,255,255,0.7), inset -2px -2px 4px rgba(185, 28, 28, 0.4);
-  border: 1px solid rgba(255,255,255,0.7);
-  color: white;
-}
-
-.clay-btn-indigo {
-  background: linear-gradient(135deg, #6366F1 0%, #4F46E5 100%);
-  color: #FFFFFF;
-  box-shadow: 5px 7px 15px rgba(79, 70, 229, 0.35),
-              -3px -3px 8px rgba(255, 255, 255, 0.8),
-              inset 1.5px 1.5px 2px rgba(255, 255, 255, 0.45);
-}
-.clay-btn-indigo:active {
-  transform: scale(0.97);
-  box-shadow: inset 3px 3px 6px rgba(45, 35, 150, 0.4);
-}
-
-/* Clay Colored Pills */
-.clay-pill-amber {
-  background: linear-gradient(135deg, #FFB03A 0%, #FF9000 100%);
-  box-shadow: 4px 5px 12px rgba(255, 160, 28, 0.35),
-              inset 1.5px 1.5px 2px rgba(255, 255, 255, 0.6),
-              inset -1.5px -1.5px 2px rgba(200, 110, 0, 0.3);
-}
-
-.clay-pill-teal {
-  background: linear-gradient(135deg, #27D79C 0%, #0CA678 100%);
-  box-shadow: 4px 5px 12px rgba(16, 185, 129, 0.35),
-              inset 1.5px 1.5px 2px rgba(255, 255, 255, 0.6),
-              inset -1.5px -1.5px 2px rgba(5, 120, 80, 0.3);
-}
-
-.clay-pill-blue {
-  background: linear-gradient(135deg, #618DFF 0%, #3D6EEB 100%);
-  box-shadow: 4px 5px 12px rgba(77, 124, 254, 0.35),
-              inset 1.5px 1.5px 2px rgba(255, 255, 255, 0.6),
-              inset -1.5px -1.5px 2px rgba(30, 70, 180, 0.3);
-}
-
-.clay-pill-purple {
-  background: linear-gradient(135deg, #9775FA 0%, #7048E8 100%);
-  box-shadow: 4px 5px 12px rgba(132, 94, 247, 0.35),
-              inset 1.5px 1.5px 2px rgba(255, 255, 255, 0.6),
-              inset -1.5px -1.5px 2px rgba(80, 40, 180, 0.3);
-}
-
-.clay-pill-active {
-  background: #FFB347;
-  box-shadow: 5px 5px 12px #ffd299, -4px -4px 10px #ffffff, inset 2px 2px 3px rgba(255, 255, 255, 0.75), inset -2px -2px 4px rgba(200, 100, 0, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.6);
-  color: #6B3400;
-}
-
-.clay-pill-verified {
-  background: #38D9A9;
-  box-shadow: 5px 5px 12px #b2f2bb, -4px -4px 10px #ffffff, inset 2px 2px 3px rgba(255, 255, 255, 0.8), inset -2px -2px 4px rgba(12, 133, 90, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.65);
-  color: #085238;
-}
-
-.clay-pill-critical {
-  background: #FF6B6B;
-  box-shadow: 5px 5px 12px #ffc9c9, -4px -4px 10px #ffffff, inset 2px 2px 3px rgba(255, 255, 255, 0.8), inset -2px -2px 4px rgba(190, 30, 30, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.65);
-  color: #720909;
-}
-
-/* Clay Range Sliders */
-input[type=range].clay-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  background: #E2E8F0;
-  height: 12px;
-  border-radius: 9999px;
-  box-shadow: inset 2px 2px 5px rgba(160, 175, 195, 0.55),
-              inset -2px -2px 5px rgba(255, 255, 255, 0.9);
-  outline: none;
-}
-input[type=range].clay-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #FFFFFF, #FFA07A 70%, #E65100 100%);
-  box-shadow: 4px 4px 10px rgba(230, 81, 0, 0.4),
-              -3px -3px 7px rgba(255, 255, 255, 0.9),
-              inset 2px 2px 3px rgba(255, 255, 255, 0.8);
-  cursor: pointer;
-  transition: transform 0.1s ease;
-}
-input[type=range].clay-slider-blue::-webkit-slider-thumb {
-  background: radial-gradient(circle at 35% 35%, #FFFFFF, #60A5FA 70%, #2563EB 100%);
-  box-shadow: 4px 4px 10px rgba(37, 99, 235, 0.4),
-              -3px -3px 7px rgba(255, 255, 255, 0.9),
-              inset 2px 2px 3px rgba(255, 255, 255, 0.8);
-}
-input[type=range].clay-slider::-webkit-slider-thumb:active {
-  transform: scale(1.15);
-}
-
-/* Clay Checkbox */
-.clay-checkbox {
-  appearance: none;
-  -webkit-appearance: none;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  background: #EEF2F7;
-  box-shadow: inset 3px 3px 6px rgba(160, 175, 195, 0.45),
-              inset -3px -3px 6px rgba(255, 255, 255, 0.9);
-  position: relative;
-  cursor: pointer;
-  outline: none;
-  transition: all 0.2s ease;
-}
-.clay-checkbox:checked {
-  background: linear-gradient(135deg, #FF6F61, #EE5253);
-  box-shadow: 3px 3px 8px rgba(238, 82, 83, 0.4),
-              -2px -2px 6px rgba(255, 255, 255, 0.8),
-              inset 1px 1px 3px rgba(255, 255, 255, 0.6);
-}
-.clay-checkbox:checked::after {
-  content: '✓';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  color: white;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-/* Custom Leaflet Styling for Claymorphism Theme */
-.leaflet-popup-content-wrapper {
-  background: #ffffff !important;
-  border-radius: 1.25rem !important;
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1) !important;
-  padding: 0 !important;
-  overflow: hidden !important;
-  border: 1px solid rgba(255, 255, 255, 0.9) !important;
-}
-.leaflet-popup-content {
-  margin: 0 !important;
-  line-height: 1.4 !important;
-}
-.leaflet-popup-tip {
-  background: #ffffff !important;
-}
-.custom-hazard-pin {
-  background: transparent !important;
-  border: none !important;
-}
-.user-vehicle-pin {
-  background: transparent !important;
-  border: none !important;
-}
-
-
-
-
-}
-
+/* Night flash: two blinks a second */
 @keyframes rbflash { 0% { opacity: .85; } 100% { opacity: 0; } }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise .3s cubic-bezier(.22, 1, .36, 1); }
+@media (prefers-reduced-motion: reduce) { .rise { animation: none; } }
 
-@keyframes rbFadeIn { from { opacity: 0; } to { opacity: 1; } }
-@keyframes rbSlideDown { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
-@keyframes rbBounceIn { 0% { opacity: 0; transform: scale(.94); } 60% { opacity: 1; transform: scale(1.02); } 100% { transform: none; } }
-.animate-fadeIn { animation: rbFadeIn .2s ease-out; }
-.animate-slideDown { animation: rbSlideDown .22s ease-out; }
-.animate-bounceIn { animation: rbBounceIn .3s ease-out; }
-@media (prefers-reduced-motion: reduce) {
-  .animate-fadeIn, .animate-slideDown, .animate-bounceIn, .animate-ping, .animate-bounce, .animate-pulse { animation: none !important; }
-}
-
-/* Keyboard / switch-access focus ring */
-:focus-visible { outline: 3px solid #1A73E8; outline-offset: 2px; border-radius: 8px; }
+:focus-visible { outline: 3px solid rgb(var(--ink)); outline-offset: 2px; }

@@ -43,15 +43,15 @@ export default function LoginSheet({ required = false, onClose, onSignedIn, onTo
 
   return (
     <div className="fixed inset-0 z-[200] bg-black/40 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="login-title">
-      <div className="w-full max-w-md bg-[#EEF2F7] rounded-t-3xl sm:rounded-3xl p-6 pb-safe shadow-2xl">
-        <h2 id="login-title" className="text-lg font-extrabold text-[#1E293B]">{t('login.title')}</h2>
-        <p className="text-sm text-slate-500 mt-1">
+      <div className="w-full max-w-md bg-page rounded-t-2xl sm:rounded-2xl p-6 pb-safe">
+        <h2 id="login-title" className="text-lg font-semibold text-ink">{t('login.title')}</h2>
+        <p className="text-sm text-muted mt-1">
           {t('login.body')}
         </p>
 
         {step === 'phone' ? (
           <form className="mt-5 flex flex-col gap-3" onSubmit={e => { e.preventDefault(); sendCode(); }}>
-            <label className="text-xs font-bold text-slate-600" htmlFor="login-phone">{t('login.phone')}</label>
+            <label className="text-xs font-medium text-ink2" htmlFor="login-phone">{t('login.phone')}</label>
             <input
               id="login-phone"
               type="tel"
@@ -60,16 +60,16 @@ export default function LoginSheet({ required = false, onClose, onSignedIn, onTo
               placeholder="+91 98765 43210"
               value={phone}
               onChange={e => setPhone(e.target.value)}
-              className="w-full rounded-2xl px-4 py-3 bg-white border border-slate-200 text-base"
+              className="w-full rounded-xl px-4 py-3 bg-card border border-line text-base"
             />
             <button type="submit" disabled={busy || phone.replace(/\D/g, '').length < 10}
-              className="rounded-2xl py-3 font-bold text-white bg-gradient-to-tr from-amber-400 to-orange-500 disabled:opacity-50">
+              className="btn btn-primary disabled:opacity-50">
               {t(busy ? 'login.sending' : 'login.send')}
             </button>
           </form>
         ) : (
           <form className="mt-5 flex flex-col gap-3" onSubmit={e => { e.preventDefault(); verify(); }}>
-            <label className="text-xs font-bold text-slate-600" htmlFor="login-code">{t('login.code')}</label>
+            <label className="text-xs font-medium text-ink2" htmlFor="login-code">{t('login.code')}</label>
             <input
               id="login-code"
               inputMode="numeric"
@@ -77,27 +77,27 @@ export default function LoginSheet({ required = false, onClose, onSignedIn, onTo
               maxLength={6}
               value={code}
               onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
-              className="w-full rounded-2xl px-4 py-3 bg-white border border-slate-200 text-2xl tracking-[0.5em] text-center"
+              className="w-full rounded-xl px-4 py-3 bg-card border border-line text-2xl tracking-[0.3em] text-center"
             />
             {devCode && (
-              <p className="text-xs text-amber-700 bg-amber-50 rounded-xl px-3 py-2">
+              <p className="text-xs text-warn bg-warn-soft rounded-xl px-3 py-2">
                 {t('login.demo', { code: devCode })}
               </p>
             )}
             <button type="submit" disabled={busy || code.length !== 6}
-              className="rounded-2xl py-3 font-bold text-white bg-gradient-to-tr from-amber-400 to-orange-500 disabled:opacity-50">
+              className="btn btn-primary disabled:opacity-50">
               {t(busy ? 'login.checking' : 'login.verify')}
             </button>
-            <button type="button" className="text-sm text-slate-500" onClick={() => { setStep('phone'); setCode(''); }}>
+            <button type="button" className="h-11 text-sm text-ink2" onClick={() => { setStep('phone'); setCode(''); }}>
               {t('login.change')}
             </button>
           </form>
         )}
 
-        {error && <p className="mt-3 text-sm text-red-600" role="alert">{error}</p>}
+        {error && <p className="mt-3 text-sm text-bad" role="alert">{error}</p>}
 
         {!required && (
-          <button type="button" className="mt-4 w-full text-sm font-semibold text-slate-500" onClick={onClose}>
+          <button type="button" className="mt-2 h-12 w-full text-sm font-medium text-ink2" onClick={onClose}>
             {t('login.guest')}
           </button>
         )}
