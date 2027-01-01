@@ -7,7 +7,7 @@ import { getCacheStats, clearTileCache } from '../utils/tileCache';
 import { t, LANGUAGES } from '../i18n';
 import { useBack } from '../utils/back';
 
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.6.0';
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.7.0';
 function Row({ icon, title, subtitle, children, onClick, danger }) {
   const Tag = onClick ? 'button' : 'div';
   return (

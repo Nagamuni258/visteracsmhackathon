@@ -4,6 +4,8 @@ process.env.NODE_ENV = 'test';
 process.env.ADMIN_API_KEY = 'test-admin-key';
 process.env.ADMIN_PHONES = '+919000000099';
 process.env.OTP_PROVIDER = 'dev';
+process.env.GOOGLE_CLIENT_ID = 'test-client.apps.googleusercontent.com';
+process.env.ADMIN_EMAILS = 'Boss@gmail.com, boss@example.org';
 process.env.AUTH_SECRET = 'test-secret';
 process.env.GOOGLE_SHEETS_AUTO_UPLOAD_ENABLED = 'false';
 process.env.GOVERNMENT_API_AUTO_UPLOAD_ENABLED = 'false';
@@ -197,6 +199,59 @@ test('OTP sign-in: wrong code fails, right code signs in, admins get the admin r
   const admin = await signIn('+919000000099');
   assert.equal(admin.user.role, 'admin');
   assert.equal((await call('GET', '/api/auth/me', { headers: { Authorization: 'Bearer forged.token' } })).status, 401);
+});
+
+// Tokens signed with our own key, which stands in for Google's
+const crypto = require('node:crypto');
+const keys = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const part = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+function googleToken(claims, key = keys.privateKey) {
+  const now = Math.floor(Date.now() / 1000);
+  const body = `${part({ alg: 'RS256', kid: 'k1' })}.${part({ iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID, iat: now, exp: now + 3600, email_verified: true, ...claims })}`;
+  return `${body}.${crypto.sign('RSA-SHA256', Buffer.from(body), key).toString('base64url')}`;
+}
+require('../services/googleAuth')._client.getFederatedSignonCertsAsync = async () => ({ certs: { k1: keys.publicKey.export({ type: 'spki', format: 'pem' }) } });
+const google = (claims, key) => call('POST', '/api/auth/google', { body: { idToken: googleToken(claims, key) } });
+
+test('Google sign-in accepts only tokens Google made for this app', async () => {
+  const me = { sub: '111', email: 'Asha.Rao@gmail.com', name: 'Asha Rao' };
+  const other = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
+  const past = Math.floor(Date.now() / 1000) - 7200;
+  const unsigned = `${part({ alg: 'none' })}.${part({ ...me, aud: process.env.GOOGLE_CLIENT_ID })}.`;
+  for (const [what, status] of [['other key', (await google(me, other)).status], ['other app', (await google({ ...me, aud: 'x.apps.googleusercontent.com' })).status],
+    ['other issuer', (await google({ ...me, iss: 'https://evil.example' })).status], ['expired', (await google({ ...me, iat: past, exp: past + 60 })).status],
+    ['unconfirmed e-mail', (await google({ ...me, email_verified: false })).status], ['unsigned', (await call('POST', '/api/auth/google', { body: { idToken: unsigned } })).status]]) assert.equal(status, 401, what);
+  assert.equal((await call('POST', '/api/auth/google', { body: { idToken: { $ne: 1 } } })).status, 400);
+
+  const ok = await google(me);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.user.role, 'citizen');
+  assert.equal(ok.body.user.phoneMasked, 'as***@gmail.com');
+  assert.ok(!ok.text.includes('asha.rao'), 'the full address is not returned');
+  assert.equal((await google(me)).body.user.sub, ok.body.user.sub);
+  const cfg = (await call('GET', '/api/auth/config')).body;
+  assert.deepEqual([cfg.google, cfg.phone], [process.env.GOOGLE_CLIENT_ID, true]);
+});
+
+test('ADMIN_EMAILS makes admins, but only of addresses Google vouches for', async () => {
+  assert.equal((await google({ sub: '201', email: 'boss@gmail.com' })).body.user.role, 'admin');
+  assert.equal((await google({ sub: '202', email: 'boss@example.org' })).body.user.role, 'citizen');
+  assert.equal((await google({ sub: '203', email: 'boss@example.org', hd: 'example.org' })).body.user.role, 'admin');
+});
+
+test('the users list links an address to its activity, for admins only, and account deletion removes it', async () => {
+  const s = (await google({ sub: '301', email: 'ravi@gmail.com', name: 'Ravi' })).body;
+  const auth = { Authorization: `Bearer ${s.token}` };
+  const pin = await call('POST', '/api/pins', { headers: auth, body: { type: 'pothole', severity: 'Severe', ...spot() } });
+  await call('POST', `/api/pins/${pin.body.data.id}/comments`, { headers: auth, body: { text: 'Deep' } });
+  assert.equal((await call('GET', '/api/users')).status, 401);
+  assert.equal((await call('GET', '/api/users', { headers: auth })).status, 403);
+  const find = async () => (await call('GET', '/api/users?limit=200', { headers: ADMIN })).body.data.find(u => u.email === 'ravi@gmail.com');
+  const row = await find();
+  assert.deepEqual([row.id, row.name, row.role, row.signIns, row.reports, row.comments, row.trips], [s.user.sub, 'Ravi', 'citizen', 1, 1, 1, 0]);
+  assert.ok(!(await call('GET', '/api/pins')).text.includes('ravi@'), 'addresses never reach the public list');
+  assert.equal((await call('DELETE', '/api/auth/me', { headers: auth })).status, 200);
+  assert.equal(await find(), undefined);
 });
 
 test('OTP resend is throttled', async () => {

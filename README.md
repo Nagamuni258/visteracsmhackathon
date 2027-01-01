@@ -14,7 +14,7 @@
 
 <sub>The real app with sample hazards. Map © OpenStreetMap contributors.</sub>
 
-> **Status:** version 1.6.0, not on Google Play yet. Bump detection has been trained and measured on simulated drives only; it still has to prove itself on real roads.
+> **Status:** version 1.7.0, not on Google Play yet. Bump detection has been trained and measured on simulated drives only; it still has to prove itself on real roads.
 
 ## What it does
 
@@ -36,7 +36,7 @@
 - Photos, notes and comments can be reported. Two complaints hide them until an admin decides.
 
 **Respects your privacy**
-- Works as a guest, without a phone number. You can delete your own reports, comments and movement logs.
+- Works as a guest, without an account. Signing in with Google is optional. You can delete your own reports, comments and movement logs.
 - Motion data stays on the phone. Device IDs and reporter IDs are never shown to others.
 
 **Helps get it repaired**
@@ -96,7 +96,7 @@ npm install
 npm run dev          # app on http://localhost:3000
 ```
 
-Sign-in codes are printed by the server while no SMS service is set up. All settings are described in [`backend/.env.example`](backend/.env.example).
+In the browser you sign in with a code that the local server prints; the Android app uses Google sign-in once it is set up ([DEPLOY.md](DEPLOY.md)). All settings are described in [`backend/.env.example`](backend/.env.example).
 
 **Android app:** [download the newest APK](https://github.com/Nagamuni258/visteracsmhackathon/releases/latest) and open it on your phone. For work in progress, every push to `main` builds an APK; see the *Artifacts* of a [CI run](https://github.com/Nagamuni258/visteracsmhackathon/actions/workflows/ci.yml) (needs a GitHub login). Building it yourself is described in [PLAYSTORE_READINESS.md](PLAYSTORE_READINESS.md#build-commands).
 

@@ -10,6 +10,7 @@ const AmbientLight = registerPlugin('AmbientLight');
 const HazardService = registerPlugin('HazardService');
 const Torch = registerPlugin('Torch');
 const Permissions = registerPlugin('RoadBumpPermissions');
+const GoogleSignIn = registerPlugin('GoogleSignIn');
 
 // ---- Runtime permissions ----
 // Returns { location, camera, notifications } with 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale'
@@ -61,6 +62,13 @@ export async function getLightLevel() {
   // Web fallback: no brightness API, so treat night hours as dark
   const h = new Date().getHours();
   return { lowLight: h >= 19 || h < 6, brightness: -1, lux: -1, source: 'clock' };
+}
+
+// Opens Android's account picker. Resolves to the token for our server; rejects with the
+// code 'cancelled', 'no_account' or 'failed'.
+export const pickGoogleAccount = async clientId => (await GoogleSignIn.signIn({ clientId })).idToken;
+export function forgetGoogleAccount() {
+  if (isNative()) GoogleSignIn.signOut().catch(() => { /* old APK */ });
 }
 
 // Night flash: three blinks of the phone's light

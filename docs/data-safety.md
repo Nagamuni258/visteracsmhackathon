@@ -5,7 +5,8 @@ Source of truth for what the app actually does: `backend/public/privacy.html`, `
 | Data type (Play category) | Collected | Shared | Optional? | Purpose | Notes |
 |---|---|---|---|---|---|
 | Location → Precise location | Yes | Yes (hazard pins are public; may be sent to municipal road departments) | Required | App functionality | Reports, and a movement log uploaded while the HUD is open, also for guests |
-| Personal info → Phone number | Yes | No | Optional (sign-in) | Account management, fraud prevention | Records keep only a one-way ID |
+| Personal info → Email address, Name | Yes | No | Optional (sign-in with Google) | Account management, fraud prevention | Stored in the `users` collection, linked to reports, votes, comments and trips; deleted with the account |
+| Personal info → Phone number | Yes | No | Optional (sign-in by SMS, if switched on) | Account management, fraud prevention | Records keep only a one-way ID |
 | Photos and videos → Photos | Yes | Yes (public hazard report) | Optional | App functionality | Only photos the user takes or chooses in Report |
 | App activity → Other user-generated content | Yes (reports, notes, comments, votes) | Yes (public map) | Optional | App functionality | |
 | App info and performance → Crash logs | Yes | No | Optional (Settings → Send crash reports) | Analytics | Own server; coordinates removed, no user ID |

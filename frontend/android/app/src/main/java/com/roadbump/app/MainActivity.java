@@ -18,6 +18,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(HazardServicePlugin.class);
         registerPlugin(PermissionsPlugin.class);
         registerPlugin(TorchPlugin.class);
+        registerPlugin(GoogleSignInPlugin.class);
         super.onCreate(savedInstanceState);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override

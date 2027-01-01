@@ -44,7 +44,7 @@ Audit date: 2026-12-04. Status: ✅ done · 🔧 in progress · ⬜ not started 
 | 26 | Google Play developer account, app listing, screenshots, feature graphic | 🔧 listing texts (en/hi/te), icon, feature graphic and screenshots in `docs/store`; 🧑 developer account |
 | 27 | Data safety form (location, phone number, photos, device ID) | 🧑 (draft in `docs/data-safety.md`) |
 | 28 | Production backend hosting with HTTPS + MongoDB Atlas | ✅ live on Render + Atlas; 🧑 the free plan sleeps when idle (first request up to a minute) |
-| 29 | Real SMS provider (Twilio / MSG91) for OTP | 🧑 |
+| 29 | Sign-in with Google; accounts in the `users` collection | ✅ built; 🧑 Google Cloud setup (DEPLOY.md, step 2), confirm on a phone. SMS codes stay optional |
 | 30 | Send approved hazards to a road department's API | ✅ PDF + data, retries for about three days, status on the City screen; 🧑 needs address and key from a department |
 | 30b | Help people file a complaint themselves (GHMC, NHAI, CPGRAMS) | ✅ channels in `backend/complaint-channels.json`, checked 24 Dec 2026; check again before each release |
 | 31 | Train the classifier on real recorded drives | 🔧 Sensor check → 'Help improve detection' captures real bumps, user labels them, exports CSV for `node ml/train_classifier.mjs --real`; 🧑 needs labelled drives |

@@ -12,6 +12,8 @@ const { uploadReportToGoogleSheets, removeLocalSheetsRecord, loadLocalSheetsReco
 const { comments, cleanText, authorOf } = require('./services/comments');
 require('dotenv').config();
 const otpAuth = require('./services/otpAuthService');
+const googleAuth = require('./services/googleAuth');
+const users = require('./services/users');
 const helmet = require('helmet');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 
@@ -69,9 +71,37 @@ const voteLimit = limiter(10, 60, 'Too many votes in a short time. Try again lat
 app.use(express.json({ limit: '12mb' }));
 app.use(otpAuth.attachUser);
 
-// ---- Phone OTP login ----
+// ---- Sign-in: Google, or a code sent to the phone ----
 app.get('/api/auth/config', (req, res) => {
-  res.json({ success: true, required: otpAuth.authRequired(), provider: otpAuth.provider(), user: req.user || null });
+  res.json({ success: true, required: otpAuth.authRequired(), provider: otpAuth.provider(), google: googleAuth.clientId(), phone: otpAuth.codesReady(), user: req.user || null });
+});
+app.post('/api/auth/google', otpVerifyLimit, async (req, res) => {
+  try {
+    const out = await otpAuth.signInWithGoogle(req.body && req.body.idToken);
+    res.status(out.status).json(out.body);
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+// Everybody who signed in with Google, with what they did. Contains e-mail addresses: admins only.
+app.get('/api/users', otpAuth.requireAdmin, async (req, res) => {
+  try {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200), skip = Math.max(parseInt(req.query.skip, 10) || 0, 0);
+    const found = await users.list(limit, skip);
+    const data = await Promise.all(found.users.map(async ({ _id, ...u }) => {
+      const reported = p => p.reporterId === _id || (p.merges || []).some(m => m.by === _id);
+      const [reports, votes, trips, written] = await Promise.all([
+        hazardsCollection ? hazardsCollection.countDocuments({ $or: [{ reporterId: _id }, { 'merges.by': _id }] }) : pins.filter(reported).length,
+        hazardsCollection ? hazardsCollection.countDocuments({ voters: _id }) : pins.filter(p => (p.voters || []).includes(_id)).length,
+        tripsCollection ? tripsCollection.countDocuments({ userId: _id }) : memoryTrips.filter(t => t.userId === _id).length,
+        comments.items.countDocuments({ author: `u:${_id}` })
+      ]);
+      return { id: _id, ...u, reports, votes, trips, comments: written };
+    }));
+    res.set('Cache-Control', 'no-store').json({ success: true, total: found.total, data });
+  } catch (error) {
+    sendError(res, error);
+  }
 });
 app.post('/api/auth/otp/request', otpRequestLimit, async (req, res) => {
   const out = await otpAuth.requestOtp(req.body && req.body.phone);
@@ -109,6 +139,7 @@ app.delete('/api/auth/me', async (req, res) => {
     }
     const written = await comments.removeAuthor(`u:${sub}`);
     for (const id of written.pins) await updateCommentTotals(id);
+    await users.remove(sub); // last, so a failure above can be repeated
     console.log(`🗑️ Account deleted (${sub}): ${trips} trips, ${pinsAnonymised} reports anonymised, ${votesRemoved} votes detached, ${written.deleted} comments`);
     res.json({ success: true, deleted: { trips, pinsAnonymised, votesRemoved, comments: written.deleted } });
   } catch (error) {
@@ -381,6 +412,7 @@ async function connectToMongo() {
     tripsCollection = db.collection('trips');
     errorsCollection = db.collection('client_errors');
     await comments.useDatabase(db);
+    await users.useDatabase(db);
     await errorsCollection.createIndex({ fingerprint: 1 });
     await errorsCollection.createIndex({ lastSeen: -1 });
     await tripsCollection.createIndex({ deviceId: 1, startedAt: -1 });
@@ -454,7 +486,7 @@ function checkProductionConfig() {
   if (!process.env.MONGO_URI) problems.push('MONGO_URI is not set (reports would be lost on restart)');
   if (!process.env.AUTH_SECRET || process.env.AUTH_SECRET.length < 32) problems.push('AUTH_SECRET must be at least 32 characters');
   if ((process.env.OTP_PROVIDER || 'dev') === 'dev' && process.env.ALLOW_DEV_OTP !== 'true') {
-    problems.push('OTP_PROVIDER=dev returns login codes in the API response; use twilio or msg91 (or set ALLOW_DEV_OTP=true for a private test server)');
+    problems.push('OTP_PROVIDER=dev returns login codes in the API response; use twilio, msg91 or none (or set ALLOW_DEV_OTP=true for a private test server)');
   }
   return problems;
 }

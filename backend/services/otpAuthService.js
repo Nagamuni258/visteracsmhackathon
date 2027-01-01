@@ -1,10 +1,11 @@
 // ============================================================================
-// Phone OTP login
+// Sign-in: with Google (services/googleAuth.js), or with a code sent to the phone
 //
 // Providers (pick with OTP_PROVIDER, default "dev"):
 //   dev    - code is logged on the server and returned to the app (demo only)
 //   twilio - TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER
 //   msg91  - MSG91_AUTH_KEY, MSG91_TEMPLATE_ID (DLT template with ##OTP##)
+//   none   - no codes; people sign in with Google
 //
 // Tokens are stateless HMAC-signed { sub, exp }. Set AUTH_SECRET in .env so
 // tokens survive restarts; otherwise a random secret is used per boot.
@@ -12,6 +13,8 @@
 // sub = sha256(phone) prefix.
 // ============================================================================
 const crypto = require('crypto');
+const google = require('./googleAuth');
+const users = require('./users');
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const RESEND_GAP_MS = 30 * 1000;
@@ -28,6 +31,15 @@ const pending = new Map(); // phone -> { codeHash, expires, attempts, sends: [ti
 
 const provider = () => (process.env.OTP_PROVIDER || 'dev').toLowerCase();
 
+// Codes can really be sent: the app offers phone sign-in only then
+function codesReady() {
+  const has = (...names) => names.every(n => process.env[n]);
+  const p = provider();
+  if (p === 'twilio') return has('TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM_NUMBER');
+  if (p === 'msg91') return has('MSG91_AUTH_KEY', 'MSG91_TEMPLATE_ID');
+  return p === 'dev';
+}
+
 function normalizePhone(raw) {
   if (!raw) return null;
   let p = String(raw).replace(/[\s\-()]/g, '');
@@ -43,6 +55,7 @@ function isAdminPhone(phone) {
 
 const hash = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
 const userIdFor = (phone) => `u_${hash(`roadbump:${phone}`).slice(0, 16)}`;
+const maskEmail = email => email.replace(/^(.{1,2})[^@]*/, '$1***');
 const maskPhone = (phone) => `${phone.slice(0, 3)}******${phone.slice(-4)}`;
 
 async function sendSms(phone, code) {
@@ -76,6 +89,7 @@ async function sendSms(phone, code) {
 }
 
 async function requestOtp(rawPhone) {
+  if (!codesReady()) return { status: 503, body: { success: false, code: 'codes_off', message: 'Sign-in codes are not available' } };
   const phone = normalizePhone(rawPhone);
   if (!phone) return { status: 400, body: { success: false, message: 'Enter a valid phone number' } };
 
@@ -147,9 +161,29 @@ function verifyOtp(rawPhone, code) {
     return { status: 401, body: { success: false, message: 'Wrong code' } };
   }
   pending.delete(phone);
-  const user = { sub: userIdFor(phone), phoneMasked: maskPhone(phone), role: isAdminPhone(phone) ? 'admin' : 'citizen' };
+  return signedIn({ sub: userIdFor(phone), phoneMasked: maskPhone(phone), role: isAdminPhone(phone) ? 'admin' : 'citizen' });
+}
+
+function signedIn(user) {
   const token = signToken({ ...user, exp: Date.now() + TOKEN_TTL_MS });
   return { status: 200, body: { success: true, token, user } };
+}
+
+async function signInWithGoogle(idToken) {
+  if (!google.clientId()) return { status: 503, body: { success: false, code: 'google_off', message: 'Google sign-in is not set up' } };
+  if (typeof idToken !== 'string' || !idToken || idToken.length > 8192) return { status: 400, body: { success: false, message: 'Missing Google token' } };
+  let person;
+  try {
+    person = await google.verify(idToken);
+  } catch (e) {
+    console.error('Google sign-in check failed:', e.message);
+    return { status: 502, body: { success: false, message: 'Could not reach Google. Try again.' } };
+  }
+  if (!person) return { status: 401, body: { success: false, code: 'google_rejected', message: 'Google sign-in was not accepted' } };
+  // phoneMasked is the label the app shows, for both ways of signing in
+  const user = { sub: userIdFor(`google:${person.sub}`), phoneMasked: maskEmail(person.email), role: person.admin ? 'admin' : 'citizen' };
+  await users.recordSignIn({ id: user.sub, email: person.email, name: person.name, role: user.role });
+  return signedIn(user);
 }
 
 // Express middleware: attaches req.user when a valid Bearer token is sent
@@ -165,7 +199,7 @@ const authRequired = () => process.env.REQUIRE_AUTH === 'true';
 // Blocks the route only when REQUIRE_AUTH=true
 function requireUserIfEnabled(req, res, next) {
   if (authRequired() && !req.user) {
-    return res.status(401).json({ success: false, code: 'auth_required', message: 'Sign in with your phone to report or vote' });
+    return res.status(401).json({ success: false, code: 'auth_required', message: 'Sign in to report or vote' });
   }
   next();
 }
@@ -184,6 +218,8 @@ module.exports = {
   requireAdmin,
   requestOtp,
   verifyOtp,
+  signInWithGoogle,
+  codesReady,
   attachUser,
   requireUserIfEnabled,
   authRequired,

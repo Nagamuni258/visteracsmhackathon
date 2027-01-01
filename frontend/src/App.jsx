@@ -18,7 +18,7 @@ import { needsOnboarding } from './components/onboardingState';
 import { loadSettings, saveSettings, applySettings } from './components/settingsStore';
 import {
   getLightLevel, blinkLight, startBackgroundDetection, stopBackgroundDetection,
-  isBackgroundDetectionRunning, onBackgroundHazard, onNotificationTap, syncBackgroundReportKeys, updateNativeSettings
+  forgetGoogleAccount, isBackgroundDetectionRunning, onBackgroundHazard, onNotificationTap, syncBackgroundReportKeys, updateNativeSettings
 } from './utils/nativeBridge';
 
 // Everything that is not on the first screen loads when it is opened
@@ -281,7 +281,7 @@ export default function App() {
         )}
         {sheet === 'settings' && (
           <SettingsSheet onClose={closeSheet} onToast={showToast} authUser={user} onSignIn={() => setSheet('login')}
-            onSignedOut={() => { setUser(null); if (tab === 'civic') setTab('hud'); setSheet(authRequired ? 'login' : null); }}
+            onSignedOut={() => { forgetGoogleAccount(); setUser(null); if (tab === 'civic') setTab('hud'); setSheet(authRequired ? 'login' : null); }}
             settings={settings} onSettingsChange={updateSettings} bgDetection={background} onToggleBackground={toggleBackground} />
         )}
       </Suspense>

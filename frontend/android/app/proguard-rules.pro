@@ -27,3 +27,6 @@
 -keepclassmembers class * { @com.getcapacitor.PluginMethod public *; }
 -keep class com.roadbump.app.** { *; }
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+# Google sign-in finds its Play services part by name
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }

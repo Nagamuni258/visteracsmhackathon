@@ -50,7 +50,7 @@ if (typeof window !== 'undefined' && !CONFIGURED_API_BASE) {
   })();
 }
 
-// ---- Auth (phone OTP) ----
+// ---- Auth (Google, or a code sent to the phone) ----
 const AUTH_KEY = 'roadbump_auth';
 export const getAuth = () => {
   try { return JSON.parse(localStorage.getItem(AUTH_KEY) || 'null'); } catch { return null; }
@@ -135,6 +135,12 @@ export const api = {
     const res = await fetch(`${getApiBase()}/auth/otp/verify`, {
       method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ phone, code })
     });
+    const data = await res.json();
+    if (data.success) setAuth({ token: data.token, user: data.user });
+    return data;
+  },
+  signInWithGoogle: async (idToken) => {
+    const res = await fetch(`${getApiBase()}/auth/google`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ idToken }) });
     const data = await res.json();
     if (data.success) setAuth({ token: data.token, user: data.user });
     return data;
